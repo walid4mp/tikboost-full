@@ -7,8 +7,8 @@ const DEFAULT_SETTINGS = {
   app: {
     name: env.APP_NAME || 'tikboost.wh',
     tagline: 'اكسب النقاط وروّج لحسابك بسهولة.',
-    supportEmail: 'ww608352@gmail.com',
-    whatsapp: 'https://wa.me/message/VT2BBC7YZ4LHP1',
+    supportEmail: 'whstoofficial@gmail.com',
+    whatsapp: '+33753490100',
     tiktokUrl: 'https://www.tiktok.com/@whsto.official',
     instagramUrl: 'https://www.instagram.com/whsto.official/',
     facebookUrl: 'https://www.facebook.com/whsto.official',
@@ -23,11 +23,11 @@ const DEFAULT_SETTINGS = {
     announcement: { enabled: false, level: 'info', text: '', textEn: '', textFr: '', url: '' },
     maintenance: { enabled: false, message: '', messageEn: '', messageFr: '' },
     contactLinks: [
-      { key: 'whatsapp', label: 'WhatsApp', value: 'https://wa.me/message/VT2BBC7YZ4LHP1', enabled: true },
+      { key: 'whatsapp', label: 'WhatsApp', value: '+33753490100', enabled: true },
       { key: 'tiktok', label: 'TikTok', value: 'https://www.tiktok.com/@whsto.official', enabled: true },
       { key: 'instagram', label: 'Instagram', value: 'https://www.instagram.com/whsto.official/', enabled: true },
       { key: 'facebook', label: 'Facebook', value: 'https://www.facebook.com/whsto.official', enabled: true },
-      { key: 'email', label: 'Email', value: 'ww608352@gmail.com', enabled: true },
+      { key: 'email', label: 'Email', value: 'whstoofficial@gmail.com', enabled: true },
     ],
   },
   ads: {
