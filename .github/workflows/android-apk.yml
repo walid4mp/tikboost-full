@@ -154,6 +154,16 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release --dart-define=API_BASE_URL=https://tikboost-api-v2.onrender.com/api --dart-define=SOCKET_URL=https://tikboost-api-v2.onrender.com --dart-define=ENABLE_GOOGLE_LOGIN=false --dart-define=ALLOW_LEGACY_PASSWORD_RESET=false
 
+      - name: Verify APK (signature, SDK, zip integrity, SHA-256)
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          unzip -tq "$APK"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | head -8
+          "$BT/aapt2" dump badging "$APK" | grep -E "^package:|^sdkVersion|^targetSdkVersion"
+          "$BT/zipalign" -c 4 "$APK" && echo "zipalign OK"
+          sha256sum "$APK" | tee "$APK.sha256"
+
       - name: Build release AAB (Google Play)
         run: flutter build appbundle --release --dart-define=API_BASE_URL=https://tikboost-api-v2.onrender.com/api --dart-define=SOCKET_URL=https://tikboost-api-v2.onrender.com --dart-define=ENABLE_GOOGLE_LOGIN=false --dart-define=ALLOW_LEGACY_PASSWORD_RESET=false
 
@@ -166,7 +176,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tikboost-release-apk
-          path: flutter-app/build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            flutter-app/build/app/outputs/flutter-apk/app-release.apk
+            flutter-app/build/app/outputs/flutter-apk/app-release.apk.sha256
           if-no-files-found: error
 
       - name: Upload AAB artifact
