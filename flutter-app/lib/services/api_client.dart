@@ -26,6 +26,14 @@ String userFriendlyApiError(Object error, {String fallback = 'حدث خطأ غي
         return 'هذا الحساب مجمّد حالياً. تواصل مع الدعم.';
       case 'DEVICE_ID_USED':
         return 'هذا الجهاز مرتبط بحساب آخر. سجّل الدخول بحسابك أو تواصل مع الدعم.';
+      case 'MAINTENANCE':
+        return message.isNotEmpty ? message : 'التطبيق تحت الصيانة. سنعود قريباً.';
+      case 'EMAIL_UNDELIVERABLE':
+      case 'EMAIL_SEND_FAILED':
+      case 'EMAIL_UNAVAILABLE':
+      case 'PLAY_BILLING_ONLY':
+        if (message.isNotEmpty) return message;
+        break;
     }
 
     if (status == 409) {
@@ -116,6 +124,13 @@ class ApiClient {
           handler.next(options);
         },
         onError: (error, handler) async {
+          // v1.6: the server enforces maintenance; show the maintenance screen at once.
+          final body = error.response?.data;
+          if (error.response?.statusCode == 503 && body is Map && body['code'] == 'MAINTENANCE') {
+            try {
+              onMaintenance?.call(Map<String, dynamic>.from(body));
+            } catch (_) {}
+          }
           final path = error.requestOptions.path;
           final isAuthCall = path == '/auth/refresh' ||
               path == '/auth/login' ||
@@ -161,6 +176,9 @@ class ApiClient {
 
   /// Called when the server rejected our refresh token (real sign-out).
   void Function()? onSessionExpired;
+
+  /// Called when a request was refused because the app is under maintenance (HTTP 503 MAINTENANCE).
+  void Function(Map<String, dynamic> body)? onMaintenance;
 
   late final Dio dio;
   late final Dio _refreshDio;

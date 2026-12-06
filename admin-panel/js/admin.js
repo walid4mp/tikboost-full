@@ -141,6 +141,8 @@ const main    = document.getElementById('main');
 const logoutBtn = document.getElementById('logoutBtn');
 
 function enterApp() {
+  applyAdminNavPermissions();
+  refreshAdminPermissions();
   loginPage.classList.add('hidden');
   sidebar.classList.remove('hidden');
   main.classList.remove('hidden');
@@ -163,30 +165,40 @@ function switchPage(name) {
     dashboard: 'الإحصائيات', users: 'المستخدمون', campaigns: 'الحملات',
     purchases: 'المدفوعات', paymentSettings: 'طرق الدفع', reports: 'البلاغات', notify: 'مركز الإشعارات', health: 'صحة النظام', commands: 'مركز الأوامر',
     logs: 'سجلات الإدارة', rewards: 'الإعلانات والمكافآت', packages: 'الباقات', offers: 'العروض', adAnalytics: 'إحصائيات الإعلانات', vip: 'VIP PRO', admins: 'إدارة المدراء', passwordResets: 'استعادة كلمات المرور', wheels: 'إدارة العجلات والمسابقات',
-  })[name] || '';
+  })[name] || window.V16?.title(name) || '';
+  if (window.V16?.title(name)) { window.V16.load(name); if (window.innerWidth <= 980) sidebar.classList.remove('open'); return; }
   ({ dashboard: loadDashboard, users: loadUsers, campaigns: loadCampaigns,
      purchases: loadPurchases, paymentSettings: loadPaymentSettings, reports: loadReports, notify: loadNotify,
      logs: loadLogs, rewards: loadRewardsAdmin, packages: loadPackages, offers: loadOffers, adAnalytics: loadAdAnalytics, vip: loadVip, admins: loadAdmins, passwordResets: loadPasswordResets, wheels: () => window.loadWheels?.(), health: loadHealth, commands: loadCommands })[name]?.();
   if (window.innerWidth <= 980) sidebar.classList.remove('open');
 }
 
+// v1.6: the menu follows the EFFECTIVE permissions computed by the server (role defaults or the explicit list).
+// Hiding a button is only comfort: every API route checks the permission again.
+const PAGE_PERMS = {
+  dashboard: ['dashboard'], health: ['dashboard'], users: ['users'], campaigns: ['campaigns'], reports: ['reports'],
+  purchases: ['purchases', 'payments'], paymentSettings: ['payments', 'purchases'], packages: ['packages'], offers: ['offers'], vip: ['vip'],
+  wheels: ['wheels'], notify: ['notifications'], rewards: ['rewards', 'ads'], adAnalytics: ['analytics'], commands: ['settings'],
+  logs: ['logs', 'audit'], passwordResets: ['users'], maintenance: ['maintenance'], points: ['points'], referralsAdmin: ['referrals'],
+  vipAdmin: ['vip'], paymentsV16: ['payments', 'purchases'], emailCenter: ['email'], legalLinks: ['settings'], audit: ['audit', 'logs'],
+};
 function applyAdminNavPermissions() {
   const role = store.me?.role;
-  const permissions = Array.isArray(store.me?.adminPermissions) ? store.me.adminPermissions : [];
-  if (role === 'SUPER_ADMIN' || permissions.length === 0 || permissions.includes('*')) return;
+  const eff = Array.isArray(store.me?.effectivePermissions) ? store.me.effectivePermissions : null;
   document.querySelectorAll('.nav-btn').forEach(btn => {
     const page = btn.dataset.page;
-    if (page === 'passwordResets' && !permissions.includes('users')) btn.classList.add('hidden');
-    else if (page === 'adAnalytics' && !permissions.includes('analytics')) btn.classList.add('hidden');
-    else if (page === 'vip' && !permissions.includes('rewards')) btn.classList.add('hidden');
-    else if (page === 'admins') btn.classList.add('hidden');
-    else if (page === 'wheels' && !permissions.includes('wheels')) btn.classList.add('hidden');
-    else if (page === 'notify' && !permissions.includes('notifications')) btn.classList.add('hidden');
-    else if (page === 'health' && !permissions.includes('dashboard')) btn.classList.add('hidden');
-    else if (page === 'commands') btn.classList.toggle('hidden', !(['ADMIN', 'SUPER_ADMIN'].includes(role) && permissions.includes('settings')));
-    else if (page === 'paymentSettings' && !permissions.includes('purchases')) btn.classList.add('hidden');
-    else if (!permissions.includes(page) && !['dashboard','paymentSettings','notify','health','commands'].includes(page)) btn.classList.add('hidden');
+    if (page === 'admins') { btn.classList.toggle('hidden', role !== 'SUPER_ADMIN'); return; }
+    if (role === 'SUPER_ADMIN' || !eff) { btn.classList.remove('hidden'); return; }
+    const need = PAGE_PERMS[page] || [page];
+    btn.classList.toggle('hidden', !need.some(p => eff.includes(p)));
   });
+}
+async function refreshAdminPermissions() {
+  try {
+    const r = await api('/admin/me');
+    store.me = { ...store.me, role: r.admin.role, name: r.admin.name, email: r.admin.email, effectivePermissions: r.permissions };
+    applyAdminNavPermissions();
+  } catch (_) {}
 }
 
 if (store.access && store.me && store.me.role) { applyAdminNavPermissions(); enterApp(); connectAdminNotifications(); }
@@ -269,7 +281,7 @@ async function fetchUsersPage() {
       const stBadge   = { ACTIVE:'green', FROZEN:'warn', BANNED:'red' }[u.status] || 'gray';
       tbody.insertAdjacentHTML('beforeend', `
         <tr>
-          <td><a href="#" data-user="${u.id}" class="row-link">${esc(u.name||'')}</a></td>
+          <td><a href="#" data-user="${u.id}" class="row-link">${esc(u.name||'')}</a>${u.vipProUntil && new Date(u.vipProUntil) > new Date() ? ' <span class="badge warn" title="VIP حتى ' + new Date(u.vipProUntil).toLocaleDateString() + '">👑 VIP</span>' : ''}</td>
           <td>${esc(u.email||'')}</td>
           <td>${u.emailVerified ? '<span class="badge green">✔ مؤكد</span>' : '<span class="badge warn">غير مؤكد</span>'}</td>
           <td><span class="badge ${roleBadge}">${u.role}</span></td>
@@ -301,10 +313,10 @@ function bindUserRowActions() {
 async function userAction(act, id) {
   try {
     if (act === 'points') {
-      const amt = parseInt(prompt('أدخل قيمة النقاط (موجب للإضافة، سالب للخصم) مثل: 5000 أو -1500', '5000') || '0', 10);
-      if (!amt) return;
-      await api(`/admin/users/${id}/grant-points`, { method: 'POST', body: { amount: amt, note: 'من لوحة الإدارة' } });
-      toast('تم تعديل الرصيد', 'success');
+      // full screen with history, quick amounts, gift / VIP reward types: "إدارة النقاط"
+      switchPage('points');
+      setTimeout(() => { const box = document.querySelector('#pSearch'); if (box) { box.value = id; document.querySelector('#pSearchBtn')?.click(); } }, 300);
+      return;
     }
     if (act === 'freeze')   { await api(`/admin/users/${id}/freeze`,   { method: 'POST' }); toast('تم تجميد الحساب', 'success'); }
     if (act === 'unfreeze') { await api(`/admin/users/${id}/unfreeze`, { method: 'POST' }); toast('تم فك التجميد', 'success'); }
@@ -314,9 +326,11 @@ async function userAction(act, id) {
       toast('تم حظر المستخدم', 'success');
     }
     if (act === 'delete') {
-      if (!confirm('تأكيد الحذف النهائي؟')) return;
-      await api(`/admin/users/${id}`, { method: 'DELETE' });
-      toast('تم حذف المستخدم', 'success');
+      // permanent = anonymisation (ledger and purchases kept); Super Admin only, typed confirmation
+      const typed = prompt('الحذف النهائي يمحو البيانات الشخصية للمستخدم ولا يمكن التراجع عنه. اكتب DELETE للتأكيد');
+      if (typed !== 'DELETE') return;
+      await api(`/admin/users/${id}`, { method: 'DELETE', body: { confirm: 'DELETE' } });
+      toast('تم حذف بيانات المستخدم', 'success');
     }
     fetchUsersPage();
   } catch (e) { toast(e.message, 'err'); }
@@ -1446,50 +1460,50 @@ async function loadPasswordResets() {
     const data = await api('/admin/password-reset-requests?status=PENDING');
     const tbody = document.querySelector('#passwordResetsTable tbody');
     tbody.innerHTML = '';
+    const mailLabel = { SENT: '✅ أُرسل', FAILED: '❌ فشل', SKIPPED: '⛔ عنوان غير صالح', UNKNOWN: '—' };
     (data.items || []).forEach(r => {
-      const expired = new Date(r.expiresAt) <= new Date();
-      const status = expired && r.status === 'PENDING' ? 'EXPIRED' : r.status;
-      const statusLabel = { PENDING: 'قيد الانتظار', USED: 'مستخدم', LOCKED: 'مقفل', EXPIRED: 'منتهي' }[status] || status;
+      const m = r.email || { status: 'UNKNOWN' };
+      const reason = m.errorCode && m.errorCode !== 'HIDDEN' ? `<br><small class="muted">${esc(m.errorCode)}${m.errorMessage ? ' — ' + esc(m.errorMessage) : ''}</small>` : '';
       tbody.insertAdjacentHTML('beforeend', `
         <tr>
           <td><b>${esc(r.user?.name || '')}</b><br><small>${esc(r.user?.email || '')}</small></td>
-          <td>${statusLabel}</td>
+          <td>${esc(mailLabel[m.status] || m.status)}${m.to ? `<br><small dir="ltr">${esc(m.to)}</small>` : ''}${reason}</td>
           <td>${r.attempts}/5</td>
           <td>${fmtDate(r.createdAt)}</td>
           <td>${fmtDate(r.expiresAt)}</td>
-          <td><span id="reset-code-${r.id}" class="muted">••••••</span></td>
+          <td><span id="reset-code-${r.id}" class="muted">${r.canReveal ? '••••••' : 'محمي'}</span></td>
           <td>
-            ${status === 'PENDING' && !expired ? `<button class="primary" data-act="revealResetCode" data-arg="${r.id}">إظهار الرمز</button> <button class="act success" data-act="regenerateResetCode" data-arg="${r.id}">رمز جديد</button>` : ''}
-            ${status === 'PENDING' ? `<button data-act="cancelReset" data-arg="${r.id}">إلغاء</button>` : ''}
+            <button class="act success" data-act="regenerateResetCode" data-arg="${r.id}">إرسال رمز جديد بالبريد</button>
+            ${r.canReveal ? `<button class="primary" data-act="revealResetCode" data-arg="${r.id}">رمز احتياطي</button>` : ''}
+            <button data-act="cancelReset" data-arg="${r.id}">إلغاء</button>
           </td>
         </tr>`);
     });
+    if (!(data.items || []).length) tbody.innerHTML = '<tr><td colspan="7" class="muted">لا توجد طلبات معلّقة</td></tr>';
   } catch (e) { toast(e.message, 'err'); }
 }
 
 async function regenerateResetCode(id) {
-  if (!confirm('إنشاء رمز جديد؟ سيتم إلغاء الرمز السابق.')) return;
+  if (!confirm('إنشاء رمز جديد وإرساله تلقائياً إلى بريد المستخدم؟ سيتم إلغاء الرمز السابق.')) return;
   try {
-    const data = await api('/admin/password-reset-requests/' + encodeURIComponent(id) + '/regenerate', { method: 'POST' });
-    const code = String(data.code || '').trim();
-    if (!/^\d{6}$/.test(code)) throw new Error('لم يتم استلام رمز صالح.');
-    const cell = document.getElementById('reset-code-' + id);
-    if (cell) cell.innerHTML = `<span class="reset-code-value">${esc(code)}</span> <button class="act" type="button" data-act="copyText" data-arg="${code}">نسخ</button> <button class="act success" type="button" data-act="shareResetCode" data-arg="${code}">مشاركة</button>`;
-    toast(data.delivered ? 'تم إنشاء رمز جديد وإرساله للبريد' : 'تم إنشاء رمز جديد. أرسله للمستخدم يدويًا.', 'success');
+    const data = await api('/admin/password-reset-requests/' + encodeURIComponent(id) + '/regenerate', { method: 'POST', body: { deliver: 'email' } });
+    toast(data.delivered ? 'أُرسل رمز جديد إلى بريد المستخدم' : `تعذّر الإرسال: ${data.emailError || ''}`, data.delivered ? 'success' : 'err');
+    loadPasswordResets();
   } catch (e) { toast(e.message, 'err'); }
 }
 
 async function revealResetCode(id) {
+  const reason = prompt('سبب كشف الرمز الاحتياطي (يُسجَّل في سجل التدقيق). مثال: البريد لا يصل وتم التحقق من هوية المستخدم');
+  if (!reason || reason.trim().length < 3) return;
   try {
-    const data = await api('/admin/password-reset-requests/' + encodeURIComponent(id) + '/reveal', { method: 'POST' });
+    const data = await api('/admin/password-reset-requests/' + encodeURIComponent(id) + '/reveal', { method: 'POST', body: { reason: reason.trim() } });
     const code = String(data.code || '').trim();
     const el = document.getElementById('reset-code-' + id);
     if (!el || !/^\d{6}$/.test(code)) throw new Error('لم يتم استلام رمز صالح من الخادم.');
     el.innerHTML = `<span class="reset-code-value">${esc(code)}</span>
-      <button class="act" type="button" data-copy-reset>نسخ</button>
-      <button class="act success" type="button" data-share-reset>مشاركة</button>`;
+      <button class="act" type="button" data-copy-reset>نسخ</button>`;
     el.querySelector('[data-copy-reset]')?.addEventListener('click', () => copyText(code));
-    el.querySelector('[data-share-reset]')?.addEventListener('click', () => shareResetCode(code));
+    setTimeout(() => { if (el.isConnected) el.textContent = '••••••'; }, 60000); // hide again after 1 minute
   } catch (e) { toast(e.message, 'err'); }
 }
 

@@ -36,6 +36,11 @@ Module._load = function patched(request, parent, isMain) {
   return origLoad.call(this, request, parent, isMain);
 };
 
+// same global JSON rule as src/app.js (BigInt -> string), so responses serialise like in production
+if (typeof BigInt.prototype.toJSON !== 'function') {
+  // eslint-disable-next-line no-extend-native
+  BigInt.prototype.toJSON = function toJSON() { return this.toString(); };
+}
 process.env.NODE_ENV = 'test';
 process.env.JWT_ACCESS_SECRET = 'test-access-secret'; process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
 process.env.BCRYPT_ROUNDS = '4'; process.env.RESET_OTP_ENCRYPTION_KEY = 'test-otp-key';

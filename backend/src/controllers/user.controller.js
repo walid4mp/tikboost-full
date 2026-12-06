@@ -112,12 +112,20 @@ const completeProfile = asyncHandler(async (req, res) => {
 });
 
 const pointHistory = asyncHandler(async (req, res) => {
+  // v1.6: paginated, only the fields a user should see (no admin id, no idempotency key)
+  const take = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+  const page = Math.max(Number(req.query.page) || 1, 1);
   const list = await prisma.pointLog.findMany({
     where: { userId: req.user.id },
     orderBy: { createdAt: 'desc' },
-    take: 100,
+    take,
+    skip: (page - 1) * take,
   });
-  res.json({ success: true, logs: list });
+  res.json({
+    success: true,
+    page,
+    logs: list.map((l) => ({ id: l.id, delta: String(l.delta), balanceAfter: String(l.balanceAfter), balanceBefore: l.balanceBefore == null ? null : String(l.balanceBefore), reason: l.reason, kind: l.kind || l.reason, note: l.note, createdAt: l.createdAt })),
+  });
 });
 
 
@@ -171,11 +179,12 @@ const activityStats = asyncHandler(async (req, res) => {
     prisma.task.count({ where: { executorId: req.user.id, status: 'VERIFIED' } }),
     prisma.task.count({ where: { executorId: req.user.id } }),
     prisma.campaign.count({ where: { ownerId: req.user.id } }),
-    prisma.user.count({ where: { referredById: req.user.id } }),
+    require('../services/referralAdmin.service').statsFor(prisma, req.user),
   ]);
   res.json({
     success: true,
-    stats: { completed, tasksCount, campaignsCount, referralCount: refsCount },
+    // v1.6: the same referral number as the referrals page (real invites + admin adjustments)
+    stats: { completed, tasksCount, campaignsCount, referralCount: refsCount.invitedCount, successfulReferrals: refsCount.successfulCount },
   });
 });
 

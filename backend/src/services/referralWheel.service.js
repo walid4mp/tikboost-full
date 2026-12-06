@@ -76,6 +76,13 @@ async function qualifyInvite(client, invite, cfg, now = new Date()) {
     where: { id: invite.id, status: 'PENDING' },
     data: { status: 'QUALIFIED', qualifiedAt: now },
   });
+  if (upd.count === 1) {
+    // v1.6 milestone rewards (5 / 10 / 50 ... set by the admin), paid once per user and milestone
+    try {
+      // eslint-disable-next-line global-require
+      await require('./referralAdmin.service').onInviteQualified(client, invite.referrerId);
+    } catch (e) { console.warn('[referral] milestone check failed:', e.message); }
+  }
   return upd.count === 1;
 }
 
@@ -102,14 +109,23 @@ async function lockUser(tx, userId) {
 }
 
 async function userCounts(client, userId) {
-  const [total, qualified, pending, consumedAgg, spinsCount] = await Promise.all([
+  const [total, qualified, pending, consumedAgg, spinsCount, u] = await Promise.all([
     client.referralInvite.count({ where: { referrerId: userId } }),
     client.referralInvite.count({ where: { referrerId: userId, status: 'QUALIFIED' } }),
     client.referralInvite.count({ where: { referrerId: userId, status: 'PENDING' } }),
     client.referralSpin.aggregate({ where: { userId }, _sum: { invitesConsumed: true } }),
     client.referralSpin.count({ where: { userId } }),
+    client.user.findUnique({ where: { id: userId }, select: { referralAdjustTotal: true, referralAdjustReward: true } }),
   ]);
-  return { invitedTotal: total, qualified, pending, consumed: Number(consumedAgg._sum.invitesConsumed || 0), spinsCount };
+  // v1.6: admin adjustments (never fake users). Display counts include all of them; the wheel (a reward) only
+  // counts the adjustments the admin allowed to count for rewards.
+  const adjustTotal = Number((u && u.referralAdjustTotal) || 0);
+  const adjustReward = Number((u && u.referralAdjustReward) || 0);
+  return {
+    invitedTotal: Math.max(0, total + adjustTotal), qualified: Math.max(0, qualified + adjustReward), realQualified: qualified,
+    pending, consumed: Number(consumedAgg._sum.invitesConsumed || 0), spinsCount, adjustTotal, adjustReward,
+    displayQualified: Math.max(0, qualified + adjustTotal),
+  };
 }
 
 function publicPrize(p, chancePct) {
@@ -152,6 +168,7 @@ async function buildMe(client, userId, cfg, sched) {
     totalInvites: acc.totalInvites, invitedTotal: c.invitedTotal, qualifiedInvites: acc.totalInvites, pendingInvites: c.pending,
     consumedInvites: acc.consumedInvites, availableInvites: acc.availableInvites, requiredInvites: acc.requiredInvites,
     spinsCount: c.spinsCount, canSpin: acc.canSpin && roundOk, progressPct: acc.progressPct,
+    displayInvites: c.displayQualified, adminAdjusted: c.adjustTotal, adminAdjustedForRewards: c.adjustReward,
     wins: spins.map((s) => ({ prizeLabel: s.prizeLabel, points: String(s.points), at: s.createdAt.toISOString() })),
   };
 }
@@ -170,12 +187,24 @@ async function rankedInviters(cfg, { period = true, take }) {
     by: ['referrerId'], where, _count: { _all: true }, _min: { qualifiedAt: true },
     orderBy: { _count: { referrerId: 'desc' } }, take: Math.max(take * 3, 30),
   });
-  const users = await prisma.user.findMany({ where: { id: { in: groups.map((g) => g.referrerId) } }, select: { id: true, name: true, email: true, status: true, deletedAt: true } });
+  // v1.6: admin adjustments allowed to count for rewards (made inside the period) are part of the competition.
+  const adjWhere = { countsForRewards: true };
+  if (where.qualifiedAt) adjWhere.createdAt = where.qualifiedAt;
+  const adjGroups = await prisma.referralAdjustment.groupBy({ by: ['userId'], where: adjWhere, _sum: { delta: true }, _min: { createdAt: true } });
+  const adjBy = new Map(adjGroups.map((a) => [a.userId, a]));
+  const ids = [...new Set([...groups.map((g) => g.referrerId), ...adjGroups.map((a) => a.userId)])];
+  const users = await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, email: true, status: true, deletedAt: true } });
   const byId = new Map(users.map((u) => [u.id, u]));
-  const rows = groups
-    .map((g) => ({ g, u: byId.get(g.referrerId) }))
+  const inviteBy = new Map(groups.map((g) => [g.referrerId, g]));
+  const rows = ids
+    .map((id) => ({ id, g: inviteBy.get(id), a: adjBy.get(id), u: byId.get(id) }))
     .filter(({ u }) => u && !u.deletedAt && u.status !== 'BANNED')
-    .map(({ g, u }) => ({ userId: u.id, name: u.name, email: u.email, invites: g._count._all, since: g._min.qualifiedAt ? new Date(g._min.qualifiedAt).getTime() : 0 }))
+    .map(({ g, a, u }) => {
+      const invites = (g ? g._count._all : 0) + Number((a && a._sum && a._sum.delta) || 0);
+      const firstAt = [g && g._min.qualifiedAt, a && a._min && a._min.createdAt].filter(Boolean).map((d) => new Date(d).getTime());
+      return { userId: u.id, name: u.name, email: u.email, invites, since: firstAt.length ? Math.min(...firstAt) : 0 };
+    })
+    .filter((r) => r.invites > 0)
     .sort((a, b) => b.invites - a.invites || a.since - b.since || (a.userId < b.userId ? -1 : 1));
   return rows.slice(0, take).map((r, i) => ({ ...r, rank: i + 1 }));
 }

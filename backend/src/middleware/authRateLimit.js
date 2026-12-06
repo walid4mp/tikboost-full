@@ -40,4 +40,16 @@ const resetPasswordLimiter = rateLimit({
   },
 });
 
-module.exports = { forgotPasswordLimiter, resetPasswordLimiter };
+
+/** Admin panel sign-in: 8 attempts per email+IP per 15 minutes (successful sign-ins are not counted). */
+const adminLoginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 8,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: keyByIpEmail,
+  skipSuccessfulRequests: true,
+  message: { success: false, code: 'RATE_LIMIT_ADMIN_LOGIN', message: 'محاولات دخول كثيرة. انتظر 15 دقيقة ثم حاول مجدداً.' },
+});
+
+module.exports = { forgotPasswordLimiter, resetPasswordLimiter, adminLoginLimiter };

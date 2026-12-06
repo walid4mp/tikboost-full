@@ -1,6 +1,8 @@
 const prisma = require('../config/db');
 const env = require('../config/env');
 
+const V16 = require('./settingsV16');
+
 const SETTINGS_KEY = 'system_config';
 
 const DEFAULT_SETTINGS = {
@@ -12,16 +14,16 @@ const DEFAULT_SETTINGS = {
     tiktokUrl: 'https://www.tiktok.com/@whsto.official',
     instagramUrl: 'https://www.instagram.com/whsto.official/',
     facebookUrl: 'https://www.facebook.com/whsto.official',
-    privacyUrl: 'https://WHSTO.com/tikboz/privacy/',
+    privacyUrl: V16.OFFICIAL_PRIVACY_URL,
     downloadUrl: '',
-    termsUrl: 'https://WHSTO.com/tikboz/terms/',
+    termsUrl: V16.OFFICIAL_TERMS_URL,
     logoUrl: '',
     iconUrl: '',
     splashImageUrl: '',
     primaryColor: '#FF3B5C',
     secondaryColor: '#2D7BFF',
     announcement: { enabled: false, level: 'info', text: '', textEn: '', textFr: '', url: '' },
-    maintenance: { enabled: false, message: '', messageEn: '', messageFr: '' },
+    maintenance: V16.DEFAULT_MAINTENANCE,
     contactLinks: [
       { key: 'whatsapp', label: 'WhatsApp', value: '+33753490100', enabled: true },
       { key: 'tiktok', label: 'TikTok', value: 'https://www.tiktok.com/@whsto.official', enabled: true },
@@ -412,6 +414,7 @@ const DEFAULT_SETTINGS = {
     currency: 'USD',
     bonusPerTask: 5,
     priorityBoost: true,
+    rewards: V16.DEFAULT_VIP_REWARDS,
     plans: [
       { key: 'vip_starter', name: 'VIP Starter', priceCents: 199, durationDays: 7, bonusPerTask: 25, enabled: true, sortOrder: 0 },
       { key: 'vip_monthly', name: 'VIP', priceCents: 499, durationDays: 30, bonusPerTask: 50, enabled: true, sortOrder: 1 },
@@ -420,6 +423,9 @@ const DEFAULT_SETTINGS = {
       { key: 'vip_ultimate', name: 'Ultimate', priceCents: 3999, durationDays: 90, bonusPerTask: 300, enabled: true, sortOrder: 4 },
     ],
   },
+  updates: V16.DEFAULT_UPDATES,
+  taskBonus: V16.DEFAULT_TASK_BONUS,
+  referralProgram: V16.DEFAULT_REFERRAL_PROGRAM,
   features: {
     enableGoogleLogin: env.ENABLE_GOOGLE_LOGIN,
     allowLegacyPasswordReset: env.ENABLE_LEGACY_PASSWORD_RESET,
@@ -540,7 +546,7 @@ function normalizeCampaignRules(rules = {}) {
   return { minQuantity, maxQuantity };
 }
 
-function normalizePaymentMethods(methods) {
+function normalizePaymentMethods(methods, seeded = false) {
   const list = Array.isArray(methods) ? methods : DEFAULT_SETTINGS.payments.methods;
   const defaultLogoByKey = { baridimob: 'baridimob', binance_pay: 'binance_pay', redotpay: 'redotpay', paypal: 'paypal', usdt_trc20: 'usdt_trc20', manual_transfer: 'manual_transfer' };
   const normalized = list
@@ -548,7 +554,8 @@ function normalizePaymentMethods(methods) {
       key: normalizeString(method?.key, `method_${index + 1}`).toLowerCase().replace(/[^a-z0-9_-]/g, '_'),
       label: normalizeString(method?.label, normalizeString(method?.key, `Method ${index + 1}`)),
       enabled: normalizeBool(method?.enabled, true),
-      type: ['manual', 'paypal'].includes(String(method?.type || '').toLowerCase()) ? String(method.type).toLowerCase() : 'manual',
+      type: ['manual', 'paypal', 'google_play', 'gateway'].includes(String(method?.type || '').toLowerCase()) ? String(method.type).toLowerCase() : 'manual',
+      description: normalizeString(method?.description, ''),
       currency: normalizeString(method?.currency, 'USD').toUpperCase().slice(0, 10),
       instructions: normalizeString(method?.instructions, ''),
       walletAddress: normalizeString(method?.walletAddress, ''),
@@ -566,8 +573,11 @@ function normalizePaymentMethods(methods) {
 
   const base = normalized.length ? normalized : DEFAULT_SETTINGS.payments.methods.slice();
   const existingKeys = new Set(base.map((item) => item.key));
-  for (const recommended of DEFAULT_SETTINGS.payments.methods) {
-    if (!existingKeys.has(recommended.key)) base.push({ ...recommended });
+  // v1.6: recommended methods are added only until the first save, so an admin can really remove one
+  if (!seeded) {
+    for (const recommended of DEFAULT_SETTINGS.payments.methods) {
+      if (!existingKeys.has(recommended.key)) base.push({ ...recommended });
+    }
   }
   return base.sort((a, b) => a.sortOrder - b.sortOrder);
 }
@@ -662,9 +672,9 @@ function normalizeSettings(input) {
   merged.app.tiktokUrl = normalizeUrl(merged.app.tiktokUrl, DEFAULT_SETTINGS.app.tiktokUrl);
   merged.app.instagramUrl = normalizeUrl(merged.app.instagramUrl, DEFAULT_SETTINGS.app.instagramUrl);
   merged.app.facebookUrl = normalizeUrl(merged.app.facebookUrl, DEFAULT_SETTINGS.app.facebookUrl);
-  merged.app.privacyUrl = normalizeString(merged.app.privacyUrl, DEFAULT_SETTINGS.app.privacyUrl);
+  merged.app.privacyUrl = V16.legalUrl(merged.app.privacyUrl, V16.OFFICIAL_PRIVACY_URL);
   merged.app.downloadUrl = normalizeUrl(merged.app.downloadUrl, DEFAULT_SETTINGS.app.downloadUrl);
-  merged.app.termsUrl = normalizeString(merged.app.termsUrl, DEFAULT_SETTINGS.app.termsUrl);
+  merged.app.termsUrl = V16.legalUrl(merged.app.termsUrl, V16.OFFICIAL_TERMS_URL);
   merged.app.logoUrl = normalizeString(merged.app.logoUrl, DEFAULT_SETTINGS.app.logoUrl);
   merged.app.iconUrl = normalizeString(merged.app.iconUrl, DEFAULT_SETTINGS.app.iconUrl);
   merged.app.splashImageUrl = normalizeString(merged.app.splashImageUrl, DEFAULT_SETTINGS.app.splashImageUrl);
@@ -681,13 +691,11 @@ function normalizeSettings(input) {
       textFr: normalizeString(a.textFr, ''),
       url: normalizeString(a.url, ''),
     };
-    const m = merged.app.maintenance || {};
-    merged.app.maintenance = {
-      enabled: normalizeBool(m.enabled, false),
-      message: normalizeString(m.message, ''),
-      messageEn: normalizeString(m.messageEn, ''),
-      messageFr: normalizeString(m.messageFr, ''),
-    };
+    const rawMaintenance = input && input.app && input.app.maintenance;
+    if (rawMaintenance && rawMaintenance.messageAr === undefined && rawMaintenance.message) {
+      merged.app.maintenance.messageAr = rawMaintenance.message; // message saved by the v1.5 panel
+    }
+    merged.app.maintenance = V16.normalizeMaintenance(merged.app.maintenance);
   }
 
   merged.ads.bannerEnabled = normalizeBool(merged.ads.bannerEnabled, DEFAULT_SETTINGS.ads.bannerEnabled);
@@ -745,7 +753,10 @@ function normalizeSettings(input) {
   merged.campaignPricing = normalizeCampaignPricing(merged.campaignPricing);
   merged.campaignRewards = normalizeCampaignRewards(merged.campaignRewards);
   merged.campaignRules = normalizeCampaignRules(merged.campaignRules);
-  merged.payments.methods = normalizePaymentMethods(merged.payments?.methods);
+  merged.payments.methods = normalizePaymentMethods(merged.payments?.methods, Boolean(merged.payments?.methodsSeeded));
+  merged.payments.methodsSeeded = true;
+  // v1.6: when true, digital goods (points, VIP) can only be bought with Google Play Billing (Play policy)
+  merged.payments.playBillingOnly = normalizeBool(merged.payments.playBillingOnly, false);
   merged.vipPro = merged.vipPro || {};
   merged.vipPro.enabled = normalizeBool(merged.vipPro.enabled, DEFAULT_SETTINGS.vipPro.enabled);
   merged.vipPro.monthlyPriceCents = clampInt(merged.vipPro.monthlyPriceCents, 1, 100000000, DEFAULT_SETTINGS.vipPro.monthlyPriceCents);
@@ -754,11 +765,25 @@ function normalizeSettings(input) {
   const plans = Array.isArray(merged.vipPro.plans) ? merged.vipPro.plans : DEFAULT_SETTINGS.vipPro.plans;
   const normalizedPlans = plans.map((item, i) => ({ key: normalizeString(item?.key, `vip_${i+1}`), productId: normalizeString(item?.productId, normalizeString(item?.key, `vip_${i+1}`)), name: normalizeString(item?.name, `VIP PRO ${item?.durationDays || 30} يوم`), priceCents: clampInt(item?.priceCents, 1, 100000000, 1000), durationDays: clampInt(item?.durationDays, 1, 3650, 30), bonusPerTask: clampInt(item?.bonusPerTask, 0, 100000, merged.vipPro.bonusPerTask), enabled: normalizeBool(item?.enabled, true), sortOrder: clampInt(item?.sortOrder, 0, 100000, i) }));
   // Keep existing admin custom plans, while automatically adding the TIKBOZ recommended tiers once.
+  // v1.6: only until the first save (plansSeeded): afterwards an admin may delete a recommended tier for good.
   const existingKeys = new Set(normalizedPlans.map((p) => p.key));
-  for (const recommended of DEFAULT_SETTINGS.vipPro.plans) {
-    if (!existingKeys.has(recommended.key)) normalizedPlans.push({ ...recommended });
+  if (!merged.vipPro.plansSeeded) {
+    for (const recommended of DEFAULT_SETTINGS.vipPro.plans) {
+      if (!existingKeys.has(recommended.key)) normalizedPlans.push({ ...recommended });
+    }
   }
-  merged.vipPro.plans = normalizedPlans.slice(0, 50).sort((a,b)=>a.sortOrder-b.sortOrder);
+  merged.vipPro.plansSeeded = true;
+  merged.vipPro.plans = normalizedPlans
+    .map((plan, i) => ({ ...plan, ...V16.normalizeVipPlanExtras(plans[i] || plan) }))
+    .slice(0, 50)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  merged.vipPro.rewards = V16.normalizeVipRewards(merged.vipPro.rewards);
+  // "+5" task bonus rule (v1.6). Until it is saved once it mirrors the v1.5 vipPro.bonusPerTask value;
+  // vipPro.bonusPerTask is kept equal to it for older app versions that display it.
+  merged.taskBonus = V16.normalizeTaskBonus(input && input.taskBonus ? merged.taskBonus : null, merged.vipPro.bonusPerTask);
+  merged.vipPro.bonusPerTask = merged.taskBonus.points;
+  merged.updates = V16.normalizeUpdates(merged.updates);
+  merged.referralProgram = V16.normalizeReferralProgram(merged.referralProgram);
   merged.notifications.enabled = normalizeBool(merged.notifications.enabled, DEFAULT_SETTINGS.notifications.enabled);
   merged.features.enableGoogleLogin = normalizeBool(merged.features.enableGoogleLogin, DEFAULT_SETTINGS.features.enableGoogleLogin);
   merged.features.allowLegacyPasswordReset = normalizeBool(merged.features.allowLegacyPasswordReset, DEFAULT_SETTINGS.features.allowLegacyPasswordReset);
@@ -778,6 +803,10 @@ async function getSettings(client = prisma) {
 }
 
 async function updateSettings(patch, client = prisma) {
+  // the v1.5 VIP screen edits vipPro.bonusPerTask: keep the v1.6 "+5" rule in step with it
+  if (patch && patch.vipPro && patch.vipPro.bonusPerTask !== undefined && !(patch.taskBonus && patch.taskBonus.points !== undefined)) {
+    patch = mergeDeep(patch, { taskBonus: { points: patch.vipPro.bonusPerTask } });
+  }
   const current = await getSettings(client);
   const next = normalizeSettings(mergeDeep(current, patch || {}));
   await client.appSetting.upsert({

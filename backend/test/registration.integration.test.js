@@ -42,7 +42,8 @@ async function registerUser(prefix, overrides = {}) {
 
   const result = await api('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    // `clientFeatures` = what the current app declares (older app versions are asked to update)
+    body: JSON.stringify({ clientFeatures: ['email-otp'], ...payload }),
   });
 
   return { ...result, payload };

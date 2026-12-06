@@ -113,10 +113,12 @@ test('forgot password: e-mails the reset code via Brevo and keeps the admin-reve
   assert.ok(Array.isArray(listJson.items) && listJson.items.length, 'admin list must hold pending requests');
   const row = listJson.items.find((r) => r.user && r.user.email === email);
   assert.ok(row, 'admin list must include this user request');
+  assert.equal(row.encryptedCode, undefined, 'the list never exposes the (encrypted) code');
+  assert.equal(row.email && row.email.status, 'SENT', 'the list shows the e-mail delivery status');
 
   const rvRes = await originalFetch(
     `http://127.0.0.1:${server.address().port}/api/admin/password-reset-requests/${row.id}/reveal`,
-    { method: 'POST', headers: adminHeaders },
+    { method: 'POST', headers: adminHeaders, body: JSON.stringify({ reason: 'CI: verify the audited backup-code reveal' }) },
   );
   const rvJson = JSON.parse(await rvRes.text());
   assert.equal(rvRes.status, 200);

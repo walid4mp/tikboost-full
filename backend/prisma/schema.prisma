@@ -86,6 +86,13 @@ model User {
   referralSpins   ReferralSpin[]
   contestAwards   ReferralContestAward[]
 
+  // ---- TIKBOZ v1.6: admin referral adjustments (cached sums of ReferralAdjustment), VIP plan, ledgers ----
+  referralAdjustTotal  Int     @default(0) // every admin adjustment (shown in counts)
+  referralAdjustReward Int     @default(0) // only adjustments the admin allowed to count for rewards
+  vipPlanKey           String?
+  referralAdjustments  ReferralAdjustment[]
+  vipRewardClaims      VipRewardClaim[]
+
   @@index([email])
   @@index([referralCode])
   @@index([status])
@@ -230,13 +237,21 @@ model PointPackage {
   sortOrder   Int      @default(0)
   createdAt   DateTime @default(now())
   purchases   Purchase[]
+  // v1.6 offers
+  description   String?
+  badge         String?
+  discountPct   Int       @default(0)
+  offerStartsAt DateTime?
+  offerEndsAt   DateTime?
 }
 
 enum PurchaseStatus {
   PENDING
-  APPROVED
+  APPROVED   // = Paid
   REJECTED
   REFUNDED
+  FAILED
+  CANCELLED
 }
 
 model Purchase {
@@ -257,10 +272,37 @@ model Purchase {
   approvedAt  DateTime?
   notes       String?
   createdAt   DateTime       @default(now())
+  // v1.6: provider-verified id (unique => the same payment can never be credited twice), lifecycle dates
+  providerRef     String?   @unique
+  failedAt        DateTime?
+  cancelledAt     DateTime?
+  refundedAt      DateTime?
+  refundShortfall BigInt    @default(0) // points the user had already spent when a refund arrived
+  updatedAt       DateTime? @updatedAt
 
   @@index([userId])
   @@index([status])
   @@index([offerId])
+  @@index([method, status, createdAt])
+}
+
+// Webhook / server notification from a payment provider. (provider, eventId) is unique: a replayed or
+// duplicated notification is recorded once and never processed twice.
+model PaymentEvent {
+  id          String    @id @default(uuid())
+  provider    String
+  eventId     String
+  type        String
+  status      String    @default("RECEIVED") // RECEIVED | PROCESSED | IGNORED | REJECTED
+  purchaseId  String?
+  payloadHash String
+  error       String?
+  createdAt   DateTime  @default(now())
+  processedAt DateTime?
+
+  @@unique([provider, eventId])
+  @@index([purchaseId])
+  @@index([createdAt])
 }
 
 // ================= POINT LEDGER =================
@@ -287,9 +329,41 @@ model PointLog {
   refId     String?
   note      String?
   createdAt DateTime    @default(now())
+  // v1.6: who did it, balance before, finer type, idempotency (a retried request never pays twice), group-grant batch
+  actorId        String?
+  balanceBefore  BigInt?
+  kind           String?
+  idempotencyKey String?  @unique
+  batchId        String?
 
   @@index([userId, createdAt])
   @@index([reason])
+  @@index([batchId])
+  @@index([kind, createdAt])
+}
+
+// Group grants (one / many / all / VIP / non-VIP / filters). Processed in chunks; each user line has its own
+// idempotency key "<batch key>:<userId>", so a crash or a retry can never pay a user twice.
+model PointBatch {
+  id             String    @id @default(uuid())
+  idempotencyKey String    @unique
+  audience       Json
+  amount         BigInt
+  reason         String
+  kind           String    @default("BULK_GRANT")
+  status         String    @default("PENDING") // PENDING | RUNNING | DONE | FAILED | CANCELLED
+  totalUsers     Int       @default(0)
+  processedUsers Int       @default(0)
+  grantedUsers   Int       @default(0)
+  skippedUsers   Int       @default(0)
+  totalPoints    BigInt    @default(0)
+  createdById    String
+  lastError      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  finishedAt     DateTime?
+
+  @@index([status, createdAt])
 }
 
 // ================= NOTIFICATIONS =================
@@ -436,6 +510,8 @@ enum VipSubscriptionStatus {
   ACTIVE
   EXPIRED
   REJECTED
+  SUSPENDED
+  CANCELLED
 }
 
 model VipSubscription {
@@ -453,8 +529,29 @@ model VipSubscription {
   expiresAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  // v1.6
+  kind          String?   // PAID | ADMIN_GRANT | GIFT | RENEWAL | EXTENSION | PLAY
+  durationDays  Int?
+  actorId       String?
+  suspendedAt   DateTime?
+  remainingMs   BigInt?   // time left when suspended (restored on resume)
+  cancelledAt   DateTime?
 
   @@index([userId, status, expiresAt])
+  @@index([status, expiresAt])
+}
+
+// One VIP reward per user, kind and day (DAILY | LOGIN | RENEWAL): the unique key makes double claims impossible.
+model VipRewardClaim {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String
+  dayKey    DateTime
+  points    BigInt
+  createdAt DateTime @default(now())
+
+  @@unique([userId, kind, dayKey])
 }
 
 // ================= PASSWORD RESET =================
@@ -612,4 +709,74 @@ model ReferralContestAward {
   @@unique([contestKey, rank])
   @@unique([contestKey, userId])
   @@index([contestKey])
+}
+
+// ================= TIKBOZ v1.6 =================
+// Every e-mail the server tries to send. The code itself is NEVER stored; the address is masked + hashed.
+model EmailLog {
+  id                String   @id @default(uuid())
+  userId            String?
+  purpose           String   // VERIFY_EMAIL | PASSWORD_RESET | DELETE_ACCOUNT | TEST
+  toMasked          String
+  toHash            String
+  provider          String
+  status            String   // SENT | FAILED | SKIPPED
+  providerMessageId String?
+  errorCode         String?
+  errorMessage      String?
+  refType           String?
+  refId             String?
+  createdAt         DateTime @default(now())
+
+  @@index([purpose, createdAt])
+  @@index([status, createdAt])
+  @@index([refType, refId])
+  @@index([toHash])
+}
+
+// Admin changes to a user's referral count. Kept apart from real invites (ReferralInvite) so nobody is shown
+// as a real person who signed up. Append-only (database trigger).
+model ReferralAdjustment {
+  id               String   @id @default(uuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  delta            Int
+  type             String   // ADMIN_ADJUSTMENT | CORRECTION | RESET
+  reason           String
+  countBefore      Int
+  countAfter       Int
+  countsForRewards Boolean  @default(false)
+  rewardGranted    Boolean  @default(false)
+  rewardPoints     BigInt   @default(0)
+  actorId          String
+  idempotencyKey   String   @unique
+  createdAt        DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+// A referral milestone reward (e.g. 5 / 10 / 50 qualified referrals) is paid once per user and milestone.
+model ReferralMilestoneAward {
+  id        String   @id @default(uuid())
+  userId    String
+  milestone Int
+  points    BigInt
+  createdAt DateTime @default(now())
+
+  @@unique([userId, milestone])
+}
+
+// App release history (the current update policy lives in the settings; each published version is kept here).
+model AppRelease {
+  id                String   @id @default(uuid())
+  version           String
+  build             Int      @unique
+  notesAr           String?
+  notesEn           String?
+  forceUpdate       Boolean  @default(false)
+  minSupportedBuild Int?
+  downloadUrl       String?
+  playUrl           String?
+  createdById       String?
+  createdAt         DateTime @default(now())
 }

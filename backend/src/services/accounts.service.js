@@ -16,16 +16,21 @@ const otp = require('./emailOtp.service');
 const mailer = require('./mailer.service');
 const referral = require('./referralWheel.service');
 const { randomCode } = require('../utils/helpers');
+const { findUserByEmail } = require('../utils/emailAddress');
 
 const norm = (e) => String(e || '').trim().toLowerCase();
 
-async function sendCodeMail(kind, email, code, ttl) {
+async function sendCodeMail(kind, email, code, ttl, meta = {}) {
   try {
-    if (kind === 'VERIFY_EMAIL') await mailer.sendVerificationCode(email, code, ttl);
-    else await mailer.sendAccountDeletionCode(email, code, ttl);
+    if (kind === 'VERIFY_EMAIL') await mailer.sendVerificationCode(email, code, ttl, meta);
+    else await mailer.sendAccountDeletionCode(email, code, ttl, meta);
     return true;
   } catch (e) {
-    console.error(`[accounts] e-mail send failed (${kind}): ${e.code || ''} ${e.message}`);
+    const reason = e.emailErrorCode || e.code || 'SEND_FAILED';
+    console.error(`[accounts] e-mail send failed (${kind}): ${reason}`); // never the address or the code
+    if (reason === 'INVALID_RECIPIENT') {
+      throw new AppError('البريد الإلكتروني المسجّل غير صالح لاستقبال الرسائل. اكتبه بحروف وأرقام إنجليزية فقط أو تواصل مع الدعم.', 422, 'EMAIL_UNDELIVERABLE');
+    }
     throw new AppError('تعذر إرسال البريد الإلكتروني الآن. حاول بعد قليل.', 503, 'EMAIL_SEND_FAILED');
   }
 }
@@ -34,7 +39,7 @@ async function sendCodeMail(kind, email, code, ttl) {
 async function sendVerification(user, ip) {
   const issued = await otp.issue(user.id, 'VERIFY_EMAIL', { ip });
   try {
-    await sendCodeMail('VERIFY_EMAIL', user.email, issued.code, issued.expiresInMinutes);
+    await sendCodeMail('VERIFY_EMAIL', user.email, issued.code, issued.expiresInMinutes, { userId: user.id, refType: 'EmailOtp' });
   } catch (e) {
     // let the user retry immediately: a code that was never delivered must not eat the cool-down/quota
     await prisma.emailOtp.deleteMany({ where: { userId: user.id, purpose: 'VERIFY_EMAIL', consumedAt: null } });
@@ -89,9 +94,9 @@ async function signup({ email, password, name, deviceId, referralCode, ip }) {
 
 /* ------------------------------------------------------------------ verify */
 
-async function verifyEmail({ email, code, deviceId, ip, issueTokens }) {
+async function verifyEmail({ email, emailRaw, code, deviceId, ip, issueTokens }) {
   email = norm(email);
-  const user = await prisma.user.findUnique({ where: { email } });
+  const user = await findUserByEmail(prisma, email, emailRaw);
   if (!user || user.deletedAt) throw new AppError('الرمز غير صحيح.', 400, 'CODE_INVALID');
   if (user.emailVerified) throw new AppError('البريد مؤكد بالفعل. سجّل الدخول.', 409, 'ALREADY_VERIFIED');
 
@@ -127,7 +132,7 @@ async function verifyEmail({ email, code, deviceId, ip, issueTokens }) {
     if (invite && invite.status !== 'REJECTED' && user.referredById) {
       const exists = await tx.pointLog.findFirst({ where: { userId: user.referredById, reason: 'REFERRAL_BONUS', refType: 'User', refId: user.id } });
       if (!exists) {
-        const bonus = BigInt(settings.rewards.referralBonusPoints || 0);
+        const bonus = settings.referralProgram?.perQualifiedEnabled === false ? 0n : BigInt(settings.rewards.referralBonusPoints || 0);
         if (bonus > 0n) await adjustPoints(user.referredById, bonus, 'REFERRAL_BONUS', { refType: 'User', refId: user.id, note: 'Referral signup (verified)' }, tx);
         notifications.push([user.referredById, 'صديق جديد انضم 💰', `انضم ${user.name} عبر رابطك وأكّد حسابه.`, 'reward']);
         const newBonus = BigInt(settings.rewards.referralNewUserBonusPoints || 0);
@@ -146,9 +151,9 @@ async function verifyEmail({ email, code, deviceId, ip, issueTokens }) {
   return { user: result.user, tokens: result.tokens, welcomeBonus: result.bonusGranted.toString() };
 }
 
-async function resendVerification({ email, ip }) {
+async function resendVerification({ email, emailRaw, ip }) {
   email = norm(email);
-  const user = await prisma.user.findUnique({ where: { email } });
+  const user = await findUserByEmail(prisma, email, emailRaw);
   // generic answer for unknown / already verified accounts (no enumeration)
   if (!user || user.deletedAt || user.emailVerified) return { resendAfterSeconds: otp.COOLDOWN_SECONDS, expiresInMinutes: otp.ttlMinutes() };
   return sendVerification(user, ip);
@@ -190,7 +195,7 @@ async function requestDeletion(userId, ip) {
   if (!user || user.deletedAt) throw new AppError('User not found', 404, 'USER_NOT_FOUND');
   if (user.role !== 'USER') throw new AppError('لا يمكن حذف حساب إداري من التطبيق. تواصل مع المالك.', 403, 'ADMIN_ACCOUNT');
   const issued = await otp.issue(user.id, 'DELETE_ACCOUNT', { ip });
-  try { await sendCodeMail('DELETE_ACCOUNT', user.email, issued.code, issued.expiresInMinutes); } catch (e) {
+  try { await sendCodeMail('DELETE_ACCOUNT', user.email, issued.code, issued.expiresInMinutes, { userId: user.id, refType: 'EmailOtp' }); } catch (e) {
     await prisma.emailOtp.deleteMany({ where: { userId, purpose: 'DELETE_ACCOUNT', consumedAt: null } });
     throw e;
   }
@@ -209,13 +214,22 @@ async function confirmDeletion(userId, { code, password }) {
     throw new AppError('كلمة المرور غير صحيحة.', 400, 'PASSWORD_WRONG');
   }
   await otp.verify(user.id, 'DELETE_ACCOUNT', code);
+  return anonymise(userId, 'Account deleted by owner');
+}
 
+/**
+ * Erases every personal datum and frees the e-mail; ledger / purchases / admin logs stay (anonymised).
+ * Used by the owner's own deletion and by a Super Admin deletion from the panel.
+ */
+async function anonymise(userId, note) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user || user.deletedAt) throw new AppError('User not found', 404, 'USER_NOT_FOUND');
   const tomb = `deleted+${user.id}@deleted.tikboz.invalid`;
   const randomHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 4);
   await prisma.$transaction(async (tx) => {
     await referral.lockUser(tx, userId);
     const fresh = await tx.user.findUnique({ where: { id: userId } });
-    if (fresh.points > 0n) await adjustPoints(userId, -BigInt(fresh.points), 'ADMIN_DEDUCT', { note: 'Account deleted by owner' }, tx);
+    if (fresh.points > 0n) await adjustPoints(userId, -BigInt(fresh.points), 'ADMIN_DEDUCT', { note, kind: 'ACCOUNT_DELETED' }, tx);
     await tx.campaign.updateMany({ where: { ownerId: userId, status: { in: ['PENDING', 'ACTIVE', 'PAUSED'] } }, data: { status: 'CANCELLED' } });
     await tx.refreshToken.deleteMany({ where: { userId } });
     await tx.deviceToken.deleteMany({ where: { userId } });
@@ -230,7 +244,7 @@ async function confirmDeletion(userId, { code, password }) {
       data: {
         email: tomb, name: 'Deleted user', password: randomHash, avatarUrl: null, gender: null, countryCode: null,
         status: 'BANNED', banReason: 'ACCOUNT_DELETED', deletedAt: new Date(), fcmToken: null, lastIp: null, signupIp: null,
-        referralCode: `DEL${randomCode(9)}`, adminPermissions: null, vipProUntil: null,
+        referralCode: `DEL${randomCode(9)}`, adminPermissions: null, vipProUntil: null, vipPlanKey: null,
         sessionVersion: { increment: 1 }, freezeUntil: null,
       },
     });
@@ -240,5 +254,5 @@ async function confirmDeletion(userId, { code, password }) {
 
 module.exports = {
   signup, verifyEmail, resendVerification, loginBlockedByVerification, changePassword,
-  requestDeletion, confirmDeletion, revokeAllSessions, sendVerification,
+  requestDeletion, confirmDeletion, anonymise, revokeAllSessions, sendVerification,
 };

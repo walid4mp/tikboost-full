@@ -1,6 +1,8 @@
 const prisma = require('../config/db');
 const { asyncHandler } = require('../utils/helpers');
 const { getSettings } = require('../services/appSettings.service');
+const vipService = require('../services/vip.service');
+const maintenance = require('../services/maintenance.service');
 
 const clientConfig = asyncHandler(async (_req, res) => {
   const [settings, packages] = await Promise.all([
@@ -31,6 +33,16 @@ const clientConfig = asyncHandler(async (_req, res) => {
       campaignRules: settings.campaignRules,
       payments: settings.payments,
       features: settings.features,
+      // v1.6 — everything below is decided by the admin panel (no value is fixed inside the app)
+      updates: settings.updates,
+      taskBonus: { enabled: settings.taskBonus.enabled, points: settings.taskBonus.points, appliesTo: settings.taskBonus.appliesTo },
+      referralProgram: { perQualifiedEnabled: settings.referralProgram.perQualifiedEnabled, referralBonusPoints: settings.referralProgram.perQualifiedEnabled === false ? 0 : Number(settings.rewards.referralBonusPoints || 0), milestonesEnabled: settings.referralProgram.milestonesEnabled, milestones: settings.referralProgram.milestonesEnabled ? settings.referralProgram.milestones : [] },
+      vip: {
+        enabled: settings.vipPro.enabled !== false,
+        currency: settings.vipPro.currency || 'USD',
+        plans: (settings.vipPro.plans || []).filter((p) => p.enabled !== false).map(vipService.publicPlan),
+        rewards: settings.vipPro.rewards,
+      },
       packages: packages.map((item) => ({
         ...item,
         points: item.points.toString(),
@@ -40,4 +52,11 @@ const clientConfig = asyncHandler(async (_req, res) => {
   });
 });
 
-module.exports = { clientConfig };
+/** GET /api/app/state?build=13 — maintenance (with countdown), update decision for this build, official links. */
+const appState = asyncHandler(async (req, res) => {
+  const state = await maintenance.appState({ build: req.query.build, req });
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, ...state });
+});
+
+module.exports = { clientConfig, appState };

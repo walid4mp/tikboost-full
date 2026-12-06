@@ -38,7 +38,8 @@ const MIGRATION_NAMES = [
   '20260818193000_add_personal_offers_and_vip_tools',
   '20260821160000_add_fcm_push_notifications',
   '20260901120000_add_device_tokens',
-  // 20261203120000_tikboz_accounts_wheels is applied (idempotently) by healSchema itself and by `prisma migrate deploy`.
+  // 20261203120000_tikboz_accounts_wheels and 20261207120000_tikboz_v16_admin_control are applied (idempotently)
+  // by healSchema itself and by `prisma migrate deploy` — never baseline them here (that would skip their SQL).
 ];
 
 // Each entry MUST remain a single SQL statement.
@@ -324,6 +325,12 @@ async function healSchema() {
       report.tikbozMigration = await applyIdempotentSqlFile('20261203120000_tikboz_accounts_wheels');
     } catch (err) {
       console.warn('[self-heal] tikboz migration step warning:', err.message);
+    }
+    // TIKBOZ v1.6 (additive only: new columns/tables/enum values + append-only ledger triggers).
+    try {
+      report.tikbozV16Migration = await applyIdempotentSqlFile('20261207120000_tikboz_v16_admin_control');
+    } catch (err) {
+      console.warn('[self-heal] tikboz v1.6 migration step warning:', err.message);
     }
 
     report.userGender = await columnExists(prisma, 'User', 'gender');

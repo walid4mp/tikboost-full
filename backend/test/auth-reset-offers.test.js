@@ -80,6 +80,7 @@ test('forgot/reset password flow: admin manual code delivery end-to-end', async 
       email,
       password,
       deviceId,
+      clientFeatures: ['email-otp'], // what the current app declares (older builds are asked to update)
     },
   });
 
@@ -166,6 +167,8 @@ test('forgot/reset password flow: admin manual code delivery end-to-end', async 
     {
       method: 'POST',
       token: adminToken,
+      // v1.6: every backup-code reveal needs a reason (written to the audit log)
+      body: { reason: 'CI: e-mail fallback check' },
     }
   );
 

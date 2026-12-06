@@ -201,8 +201,9 @@ async function parseTikTokTarget(input, options = {}) {
 }
 
 function asyncHandler(fn) {
+  // The promise is returned (Express ignores it): callers such as tests can wait for the handler to finish.
   return function (req, res, next) {
-    Promise.resolve(fn(req, res, next)).catch(next);
+    return Promise.resolve(fn(req, res, next)).catch(next);
   };
 }
 

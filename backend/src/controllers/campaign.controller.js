@@ -113,7 +113,11 @@ const create = asyncHandler(async (req, res) => {
   const totalCost = BigInt(normalizedQuantity) * perCost;
   const vipUntil = req.user.vipProUntil ? new Date(req.user.vipProUntil) : null;
   const isVip = vipUntil && vipUntil > new Date() && settings.vipPro?.enabled !== false;
-  const vipBonusPoints = isVip ? BigInt(Math.max(0, Number(settings.vipPro?.bonusPerTask || 0))) : 0n;
+  // Informative snapshot only: the bonus actually paid is decided per executor by the "+5" rule (taskBonus).
+  const bonusRule = settings.taskBonus || {};
+  const vipBonusPoints = isVip && bonusRule.enabled !== false && (bonusRule.campaignTypes || []).includes(type)
+    ? BigInt(Math.max(0, Number(bonusRule.points ?? settings.vipPro?.bonusPerTask ?? 0)))
+    : 0n;
   const balance = BigInt(req.user.points);
   if (balance < totalCost) {
     throw new AppError('Insufficient points', 400, 'INSUFFICIENT_POINTS');
@@ -147,7 +151,9 @@ const create = asyncHandler(async (req, res) => {
     const { broadcast } = require('../services/notifications.service');
     await broadcast(
       'حملة VIP PRO جديدة 👑',
-      `قام ${req.user.name} بإنشاء حملة ${type}. تابعها واحصل على ${vipBonusPoints.toString()} نقطة إضافية مع المكافأة الأساسية.`,
+      vipBonusPoints > 0n
+        ? `قام ${req.user.name} بإنشاء حملة ${type}. نفّذها واحصل على ${vipBonusPoints.toString()} نقطة إضافية مع المكافأة الأساسية.`
+        : `قام ${req.user.name} بإنشاء حملة ${type}. نفّذها واحصل على مكافأتك.`,
       'reward',
       { type: 'vip_campaign', campaignId: campaign.id, campaignType: type },
     );

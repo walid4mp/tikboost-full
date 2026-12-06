@@ -145,7 +145,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 20),
           const Center(
-            child: Text('TIKBOZ v1.5.0 • by WHSTO', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+            child: Text('TIKBOZ v${AppConfig.appVersion} • by WHSTO', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           ),
           const SizedBox(height: 20),
         ],

@@ -25,6 +25,11 @@ class AuthUser {
   final int totalEarned;
   final int totalSpent;
   final DateTime? vipProUntil;
+  /// v1.6: VIP state decided by the server (null with an older server: the date is used).
+  final bool? vipActive;
+  final String vipIcon;
+  final String vipLabel;
+  final String vipColor;
 
   AuthUser({
     required this.id,
@@ -40,9 +45,17 @@ class AuthUser {
     required this.totalEarned,
     required this.totalSpent,
     required this.vipProUntil,
+    this.vipActive,
+    this.vipIcon = '👑',
+    this.vipLabel = 'VIP',
+    this.vipColor = '#F5B300',
   });
 
-  bool get isVipPro => vipProUntil != null && vipProUntil!.isAfter(DateTime.now());
+  bool get isVipPro {
+    final expiredLocally = vipProUntil == null || !vipProUntil!.isAfter(DateTime.now());
+    if (vipActive != null) return vipActive! && !expiredLocally;
+    return !expiredLocally;
+  }
 
   bool get isProfileComplete =>
       (gender == 'MALE' || gender == 'FEMALE') && countryCode.isNotEmpty;
@@ -61,7 +74,20 @@ class AuthUser {
         totalEarned: int.tryParse('${j['totalEarned']}') ?? 0,
         totalSpent: int.tryParse('${j['totalSpent']}') ?? 0,
         vipProUntil: j['vipProUntil'] == null ? null : DateTime.tryParse('${j['vipProUntil']}'),
+        vipActive: j['vip'] is Map ? (j['vip'] as Map)['active'] == true : null,
+        vipIcon: _badgeField(j, 'icon', '👑'),
+        vipLabel: _badgeField(j, 'label', 'VIP'),
+        vipColor: _badgeField(j, 'color', '#F5B300'),
       );
+
+  static String _badgeField(Map j, String key, String fallback) {
+    final vip = j['vip'];
+    if (vip is Map && vip['badge'] is Map) {
+      final v = '${(vip['badge'] as Map)[key] ?? ''}'.trim();
+      if (v.isNotEmpty) return v;
+    }
+    return fallback;
+  }
 
   AuthUser copyWith({
     String? name,
@@ -87,6 +113,10 @@ class AuthUser {
       totalEarned: totalEarned ?? this.totalEarned,
       totalSpent: totalSpent ?? this.totalSpent,
       vipProUntil: vipProUntil ?? this.vipProUntil,
+      vipActive: vipActive,
+      vipIcon: vipIcon,
+      vipLabel: vipLabel,
+      vipColor: vipColor,
     );
   }
 }

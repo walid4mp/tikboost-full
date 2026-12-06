@@ -114,5 +114,8 @@ test('sender parsing and HTML escaping of the code', () => {
     assert.deepEqual(mailer.parseFrom(), { name: 'TIKBOZ Security', email: 'security@whsto.com' });
   } finally { env.MAIL_FROM = saved; }
   const { html } = mailer.renderCodeEmail({ titleAr: 'ع', titleEn: 'T', introAr: 'ع', introEn: 'I', code: '<img src=x onerror=alert(1)>', ttlMin: 5 });
-  assert.ok(!html.includes('<img'), 'markup in the code is escaped');
+  assert.ok(!html.includes('<img src=x'), 'markup in the code is escaped');
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'), 'the code is shown as text');
+  // the only image is the TIKBOZ logo served by whsto.com
+  assert.deepEqual(html.match(/<img [^>]*>/g).map((t) => /src="([^"]+)"/.exec(t)[1]), ['https://whsto.com/assets/img/tikboz-icon-192.png']);
 });

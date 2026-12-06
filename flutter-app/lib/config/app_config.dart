@@ -40,8 +40,20 @@ class AppConfig {
   static String instagramUrl = '';
   static String facebookUrl = '';
   static String email = '';
-  static String privacyUrl = 'https://WHSTO.com/tikboz/privacy/';
-  static String termsUrl = 'https://WHSTO.com/tikboz/terms/';
+  static String privacyUrl = 'https://whsto.com/tikboz/privacy/';
+  static String termsUrl = 'https://whsto.com/tikboz/terms/';
+  static const String officialSiteUrl = 'https://whsto.com';
+
+  /// Version of THIS build. Keep equal to `version:` in pubspec.yaml (1.6.0+13): the server compares the
+  /// build number to decide an optional or a forced update (GET /app/state?build=).
+  static const String appVersion = '1.6.0';
+  static const int appBuild = 13;
+
+  /// v1.6 server-driven sections (no value is fixed in the app).
+  static Map<String, dynamic> updates = <String, dynamic>{};
+  static Map<String, dynamic> vip = <String, dynamic>{};
+  static Map<String, dynamic> referralProgram = <String, dynamic>{};
+  static Map<String, dynamic> taskBonus = <String, dynamic>{};
   static String downloadUrl = '';
   static String logoUrl = '';
   static String iconUrl = '';
@@ -189,6 +201,10 @@ class AppConfig {
 
     announcement = _map(app['announcement']);
     maintenance = _map(app['maintenance']);
+    updates = _map(config['updates']);
+    vip = _map(config['vip']);
+    referralProgram = _map(config['referralProgram']);
+    taskBonus = _map(config['taskBonus']);
 
     rewards = _map(config['rewards']);
     wheel = _map(config['wheel']);

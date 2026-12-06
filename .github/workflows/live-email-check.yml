@@ -1,0 +1,24 @@
+name: Live e-mail check (production)
+
+# Runs ONLY when a qa/live-email-* branch is pushed (or by hand). It talks to the production API and to a
+# throw-away mail.tm inbox: sign-up verification, password reset and account deletion e-mails must really
+# arrive. No secret is needed and no code / password is printed.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["qa/live-email-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  live-email:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: End-to-end e-mail delivery check
+        run: node .github/qa/live-email-check.js

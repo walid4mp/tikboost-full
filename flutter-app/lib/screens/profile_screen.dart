@@ -100,9 +100,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     child: const Icon(Icons.person, color: AppColors.red, size: 34),
                   ),
                   const SizedBox(height: 14),
-                  Text(
-                    user?.name ?? '',
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          user?.name ?? '',
+                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      // VIP badge: decided by the server, disappears by itself when the subscription ends
+                      if (user != null && user.isVipPro) ...[
+                        const SizedBox(width: 8),
+                        _vipBadge(user),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -320,8 +332,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         positive ? Icons.add_circle : Icons.remove_circle,
                         color: positive ? AppColors.success : AppColors.red,
                       ),
-                      title: Text(prettyReason('${l['reason']}')),
-                      subtitle: Text(l['createdAt']?.toString() ?? ''),
+                      title: Text(prettyReason('${l['kind'] ?? l['reason']}')),
+                      subtitle: Text([
+                        if ('${l['note'] ?? ''}'.trim().isNotEmpty && '${l['kind'] ?? ''}'.startsWith('ADMIN')) '${l['note']}',
+                        _when('${l['createdAt'] ?? ''}'),
+                      ].join(' • ')),
                       trailing: Text(
                         '${l['delta']}',
                         style: TextStyle(
@@ -336,6 +351,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _vipBadge(AuthUser user) {
+    Color color = AppColors.warning;
+    final hex = user.vipColor.replaceFirst('#', '');
+    final parsed = int.tryParse(hex, radix: 16);
+    if (hex.length == 6 && parsed != null) color = Color(0xFF000000 | parsed);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color),
+      ),
+      child: Text('${user.vipIcon} ${user.vipLabel}', style: TextStyle(color: color, fontWeight: FontWeight.w900, fontSize: 12)),
     );
   }
 
@@ -429,8 +460,38 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
+  String _when(String iso) {
+    final d = DateTime.tryParse(iso)?.toLocal();
+    if (d == null) return iso;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+  }
+
   String prettyReason(String r) {
     switch (r) {
+      case 'TASK_BONUS':
+        return 'مكافأة إضافية على مهمة';
+      case 'ADMIN_GIFT':
+        return 'هدية من الإدارة';
+      case 'COMPENSATION':
+        return 'تعويض من الإدارة';
+      case 'VIP_REWARD':
+      case 'VIP_GIFT':
+        return 'مكافأة VIP';
+      case 'VIP_DAILY':
+        return 'مكافأة VIP اليومية';
+      case 'VIP_LOGIN':
+        return 'مكافأة VIP لتسجيل الدخول';
+      case 'VIP_RENEWAL':
+        return 'مكافأة تجديد VIP';
+      case 'BULK_GRANT':
+        return 'منحة جماعية من الإدارة';
+      case 'REFERRAL_MILESTONE':
+        return 'مكافأة مرحلة الإحالات';
+      case 'PURCHASE_REFUND':
+        return 'استرجاع عملية شراء';
+      case 'ACCOUNT_DELETED':
+        return 'حذف الحساب';
       case 'TASK_REWARD':
         return 'مكافأة مهمة';
       case 'CAMPAIGN_SPEND':

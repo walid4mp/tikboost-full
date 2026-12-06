@@ -30,6 +30,7 @@ module.exports = {
   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '',
   PAYPAL_CLIENT_ID: process.env.PAYPAL_CLIENT_ID || '',
   PAYPAL_CLIENT_SECRET: process.env.PAYPAL_CLIENT_SECRET || '',
+  PAYPAL_WEBHOOK_ID: process.env.PAYPAL_WEBHOOK_ID || '',
   PAYPAL_BASE_URL: (process.env.PAYPAL_MODE || 'sandbox').toLowerCase() === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com',
   ENABLE_LEGACY_PASSWORD_RESET:
     (process.env.ENABLE_LEGACY_PASSWORD_RESET || 'false') === 'true',
