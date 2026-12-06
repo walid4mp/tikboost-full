@@ -80,6 +80,7 @@ test('forgot/reset password flow: admin manual code delivery end-to-end', async 
       email,
       password,
       deviceId,
+      clientFeatures: ['email-otp'], // what the current app declares (older builds are asked to update)
     },
   });
 
