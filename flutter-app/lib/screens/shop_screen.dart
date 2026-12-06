@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../config/app_theme.dart';
+import '../providers/auth_provider.dart';
 import '../services/api_client.dart';
 import '../services/sound_service.dart';
 
@@ -60,6 +61,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
   List<dynamic> paymentMethods = [];
   List<dynamic> offers = [];
   Map<String, dynamic> vip = {};
+  Map<String, dynamic> vipStatus = {};
+  bool claimingVipReward = false;
   bool loading = true;
   bool submitting = false;
   StreamSubscription<List<PurchaseDetails>>? _purchaseSubscription;
@@ -86,6 +89,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
         ApiClient.instance.dio.get('/offers/personalized'),
       ]);
       final vipData = Map<String, dynamic>.from(results[1].data['vipPro'] ?? {});
+      final vipState = Map<String, dynamic>.from(results[1].data['vip'] ?? {});
       final config = Map<String, dynamic>.from(results[2].data['config'] ?? {});
       final payments = Map<String, dynamic>.from(config['payments'] ?? {});
       final offersData = List<dynamic>.from(results[3].data['offers'] ?? const []);
@@ -93,10 +97,14 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
       setState(() {
         packages = List<dynamic>.from(results[0].data['packages'] ?? const []);
         vip = vipData;
+        vipStatus = vipState;
         vipPlans = List<dynamic>.from(vipData['plans'] ?? const []);
-        paymentMethods = List<dynamic>.from(payments['methods'] ?? const [])
-            .where((m) => m is Map && m['enabled'] != false)
-            .toList();
+        // v1.6: when the admin enables "Google Play only", manual transfer methods are not offered at all
+        paymentMethods = payments['playBillingOnly'] == true
+            ? <dynamic>[]
+            : List<dynamic>.from(payments['methods'] ?? const [])
+                .where((m) => m is Map && m['enabled'] != false && m['type'] != 'google_play')
+                .toList();
         offers = offersData;
       });
     } catch (_) {
@@ -267,6 +275,47 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     }
   }
 
+  /// v1.6: VIP daily / sign-in rewards (values and availability decided by the server).
+  List<Widget> _vipRewardCards() {
+    final rewards = vipStatus['rewards'] is Map ? Map<String, dynamic>.from(vipStatus['rewards'] as Map) : <String, dynamic>{};
+    final cards = <Widget>[];
+    for (final kind in const ['DAILY', 'LOGIN']) {
+      final available = rewards[kind == 'DAILY' ? 'dailyAvailable' : 'loginAvailable'] == true;
+      final points = (rewards[kind == 'DAILY' ? 'dailyPoints' : 'loginPoints'] as num?)?.toInt() ?? 0;
+      if (!available || points <= 0) continue;
+      cards.add(Card(
+        child: ListTile(
+          leading: const Icon(Icons.card_giftcard_rounded, color: AppColors.warning),
+          title: Text(kind == 'DAILY' ? 'مكافأة VIP اليومية' : 'مكافأة VIP لتسجيل الدخول'),
+          subtitle: Text('+$points نقطة'),
+          trailing: FilledButton(
+            onPressed: claimingVipReward ? null : () => _claimVipReward(kind),
+            child: claimingVipReward
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Text('استلام'),
+          ),
+        ),
+      ));
+    }
+    if (cards.isNotEmpty) cards.add(const SizedBox(height: 12));
+    return cards;
+  }
+
+  Future<void> _claimVipReward(String kind) async {
+    if (claimingVipReward) return;
+    setState(() => claimingVipReward = true);
+    try {
+      final r = await ApiClient.instance.dio.post('/vip/rewards/claim', data: {'kind': kind});
+      _message('تمت إضافة ${r.data['points'] ?? ''} نقطة إلى رصيدك.');
+      await ref.read(authProvider).refreshCurrentUser();
+      await load();
+    } catch (e) {
+      _message(userFriendlyApiError(e), error: true);
+    } finally {
+      if (mounted) setState(() => claimingVipReward = false);
+    }
+  }
+
   void _message(String text, {bool error = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(text), backgroundColor: error ? AppColors.redDeep : AppColors.success),
@@ -305,6 +354,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
               ...offers.map((item) => _offerCard(Map<String, dynamic>.from(item))),
             ],
             const SizedBox(height: 18),
+            ..._vipRewardCards(),
             if (plans.isNotEmpty) ...[
               _sectionTitle('👑 VIP PRO', '${plans.length} باقات'),
               const SizedBox(height: 10),

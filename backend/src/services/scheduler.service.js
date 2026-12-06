@@ -4,6 +4,7 @@
  *   - qualifies pending invites whose admin conditions are now met
  *   - opens referral-wheel rounds on schedule (creates the round once + broadcasts one notification)
  *   - settles the invite contest when its end time has passed (rank prizes paid once)
+ *   - v1.6: marks finished VIP periods EXPIRED, resumes interrupted group grants
  */
 const rw = require('./referralWheel.service');
 
@@ -18,6 +19,12 @@ async function tick(now = Date.now()) {
     await rw.sweepPending();
     await rw.announceOpenRound(now, (title, body) => broadcast(title, body, 'info', { screen: 'referral-wheel' }));
     await rw.settleContest(now, (userId, title, body) => notify(userId, title, body, 'reward'));
+    // v1.6: VIP history rows whose period is over become EXPIRED (perks already stop at vipProUntil)
+    await require('./vip.service').sweepExpired(new Date(now));
+    // v1.6: resume group grants interrupted by a restart (idempotent per user)
+    const prisma = require('../config/db');
+    const stale = await prisma.pointBatch.findMany({ where: { status: 'RUNNING', updatedAt: { lt: new Date(now - 10 * 60 * 1000) } }, select: { id: true }, take: 3 });
+    for (const b of stale) await require('./pointsAdmin.service').processBatch(b.id); // eslint-disable-line no-await-in-loop
   } catch (e) {
     console.error('[scheduler] tick failed:', e.message);
   } finally {

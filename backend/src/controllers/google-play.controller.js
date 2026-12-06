@@ -103,12 +103,13 @@ const verifyProduct = asyncHandler(async (req, res) => {
         currency: pkg.currency,
         method: 'google_play',
         reference: tokenHash,
+        providerRef: `google_play:${tokenHash}`,
         status: 'APPROVED',
         approvedAt: new Date(),
         notes: JSON.stringify({ provider: 'Google Play', orderId, productId }),
       } });
       await adjustPoints(req.user.id, points, 'PURCHASE', {
-        refType: 'Purchase', refId: row.id, note: `Google Play purchase ${orderId || productId}`,
+        kind: 'PURCHASE', refType: 'Purchase', refId: row.id, idempotencyKey: `purchase:${row.id}`, note: `Google Play purchase ${orderId || productId}`,
       }, tx);
       return row;
     });
@@ -164,15 +165,15 @@ const verifyVipSubscription = asyncHandler(async (req, res) => {
     if (raced) {
       if (raced.userId !== req.user.id) throw new AppError('تم استخدام هذا الاشتراك لحساب آخر.', 409, 'VIP_PURCHASE_ALREADY_CLAIMED');
       const updated = await tx.vipSubscription.update({ where: { id: raced.id }, data: { status: 'ACTIVE', startsAt: raced.startsAt || start, expiresAt: expiry, notes: JSON.stringify({ productId, orderId: receipt.latestOrderId || null, subscriptionState: receipt.subscriptionState }) } });
-      await tx.user.update({ where: { id: req.user.id }, data: { vipProUntil: expiry } });
+      await tx.user.update({ where: { id: req.user.id }, data: { vipProUntil: expiry, vipPlanKey: plan.key } });
       return updated;
     }
     const row = await tx.vipSubscription.create({ data: {
       userId: req.user.id, priceCents: Number(plan.priceCents || 0), currency: settings.vipPro?.currency || 'USD',
-      status: 'ACTIVE', method: 'google_play', reference: tokenHash, planKey: plan.key,
+      status: 'ACTIVE', method: 'google_play', reference: tokenHash, planKey: plan.key, kind: 'PLAY',
       startsAt: start, expiresAt: expiry, notes: JSON.stringify({ productId, orderId: receipt.latestOrderId || null, subscriptionState: receipt.subscriptionState }),
     }});
-    await tx.user.update({ where: { id: req.user.id }, data: { vipProUntil: expiry } });
+    await tx.user.update({ where: { id: req.user.id }, data: { vipProUntil: expiry, vipPlanKey: plan.key } });
     return row;
   });
   // Acknowledge the subscription after server verification and entitlement grant.

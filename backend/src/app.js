@@ -53,6 +53,8 @@ app.use(express.urlencoded({ extended: true }));
 app.use(morgan(env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
 app.use('/api', apiLimiter);
+// v1.6: maintenance is enforced by the server (admins, exempt accounts and health/state endpoints pass)
+app.use(require('./services/maintenance.service').gate());
 
 app.use('/admin', express.static(path.join(__dirname, '..', '..', 'admin-panel')));
 app.get('/', (_req, res) => res.redirect('/admin/'));
@@ -64,6 +66,7 @@ app.use('/api/user', require('./routes/user.routes'));
 app.use('/api/campaigns', require('./routes/campaign.routes'));
 app.use('/api/tasks', require('./routes/task.routes'));
 app.use('/api/packages', require('./routes/package.routes'));
+app.use('/api/payments', require('./routes/payments.routes'));
 app.use('/api/referrals', require('./routes/referral.routes'));
 app.use('/api/notifications', require('./routes/notification.routes'));
 app.use('/api/vip', require('./routes/vip.routes'));

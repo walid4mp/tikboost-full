@@ -1,4 +1,5 @@
 const prisma = require('../config/db');
+const mailer = require('../services/mailer.service');
 const env = require('../config/env');
 const { AppError } = require('../utils/errors');
 const { adjustPoints } = require('../services/points.service');
@@ -11,6 +12,30 @@ async function logAdmin(actor, action, target, details) {
   await prisma.adminLog.create({
     data: { actorId: actor.id, action, target, details, ip: actor.lastIp || '' },
   });
+}
+
+/* ------------------------------------------------------------------ v1.6 staff protection */
+const STAFF = ['ADMIN', 'SUPER_ADMIN', 'MODERATOR', 'FINANCE'];
+
+/**
+ * Who may act on whom:
+ *  - nobody acts on his own account from the panel (role, status, deletion);
+ *  - only a SUPER_ADMIN acts on a staff account; the primary super admin (SEED_ADMIN_EMAIL) is untouchable.
+ */
+async function guardTarget(actor, targetId, { allowSelf = false } = {}) {
+  const target = await prisma.user.findUnique({ where: { id: targetId } });
+  if (!target) throw new AppError('المستخدم غير موجود', 404, 'USER_NOT_FOUND');
+  if (!allowSelf && target.id === actor.id) throw new AppError('لا يمكنك تنفيذ هذا الإجراء على حسابك', 403, 'SELF_ACTION_FORBIDDEN');
+  if (STAFF.includes(target.role)) {
+    if (actor.role !== 'SUPER_ADMIN') throw new AppError('حسابات الإدارة يديرها المشرف العام فقط', 403, 'STAFF_TARGET_FORBIDDEN');
+    if (isProtectedAdminEmail(target.email) && target.id !== actor.id) throw new AppError('المشرف العام الأساسي محمي', 403, 'PROTECTED_ADMIN');
+  }
+  return target;
+}
+
+async function revokeSessions(tx, userId) {
+  await tx.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });
+  await tx.refreshToken.updateMany({ where: { userId }, data: { revoked: true } });
 }
 
 const listUsers = asyncHandler(async (req, res) => {
@@ -48,6 +73,9 @@ const listUsers = asyncHandler(async (req, res) => {
         avatarUrl: true,
         gender: true,
         countryCode: true,
+        emailVerified: true,
+        vipProUntil: true,
+        vipPlanKey: true,
       },
     }),
     prisma.user.count({ where }),
@@ -88,52 +116,61 @@ const userDetail = asyncHandler(async (req, res) => {
 });
 
 const updateUser = asyncHandler(async (req, res) => {
+  const target = await guardTarget(req.user, req.params.id);
   const data = {};
-  const { name, role, status, banReason, avatarUrl } = req.body;
-  if (name !== undefined) data.name = name;
-  if (role) data.role = role;
-  if (status) data.status = status;
-  if (banReason !== undefined) data.banReason = banReason;
+  const { name, status, banReason, avatarUrl } = req.body;
+  // roles are changed ONLY through PUT /users/:id/role (Super Admin rules + re-authentication)
+  if (req.body.role !== undefined && req.body.role !== target.role) throw new AppError('غيّر الدور من إدارة الأدوار', 400, 'ROLE_CHANGE_NOT_HERE');
+  if (name !== undefined) data.name = String(name).trim().slice(0, 100);
+  if (status) {
+    if (!['ACTIVE', 'FROZEN', 'BANNED'].includes(status)) throw new AppError('حالة غير صالحة', 400, 'BAD_STATUS');
+    data.status = status;
+  }
+  if (banReason !== undefined) data.banReason = banReason ? String(banReason).slice(0, 300) : null;
   if (avatarUrl !== undefined) data.avatarUrl = avatarUrl;
   if (status === 'FROZEN') data.freezeUntil = new Date(Date.now() + env.FREEZE_DURATION_MIN * 60 * 1000);
   if (status === 'ACTIVE') data.freezeUntil = null;
-  const user = await prisma.user.update({ where: { id: req.params.id }, data });
+  const user = await prisma.user.update({ where: { id: target.id }, data });
   await logAdmin(req.user, 'USER_UPDATE', user.id, { data });
-  res.json({ success: true, user: { ...user, password: undefined, points: user.points.toString() } });
+  res.json({ success: true, user: { ...user, password: undefined, adminPermissions: undefined, points: user.points.toString() } });
 });
 
 const deleteUser = asyncHandler(async (req, res) => {
-  await prisma.user.delete({ where: { id: req.params.id } });
-  await logAdmin(req.user, 'USER_DELETE', req.params.id, null);
+  // v1.6: permanent deletion = the same anonymisation as the owner's own deletion (ledger, purchases and
+  // audit rows stay). Super Admin only, typed confirmation, never on a staff account.
+  if (req.user.role !== 'SUPER_ADMIN') throw new AppError('الحذف النهائي متاح للمشرف العام فقط', 403, 'SUPER_ADMIN_REQUIRED');
+  if (String((req.body && req.body.confirm) || req.query.confirm || '') !== 'DELETE') throw new AppError('اكتب DELETE لتأكيد الحذف النهائي', 400, 'DELETE_CONFIRM_REQUIRED');
+  const target = await guardTarget(req.user, req.params.id);
+  if (STAFF.includes(target.role)) throw new AppError('اسحب صلاحيات الإدارة أولاً', 400, 'STAFF_ACCOUNT');
+  await require('../services/accounts.service').anonymise(target.id, `Account deleted by admin ${req.user.id}`);
+  await logAdmin(req.user, 'USER_DELETE', target.id, { anonymised: true });
   res.json({ success: true });
 });
 
 const freezeUser = asyncHandler(async (req, res) => {
+  const target = await guardTarget(req.user, req.params.id);
   const until = new Date(Date.now() + env.FREEZE_DURATION_MIN * 60 * 1000);
-  const user = await prisma.user.update({
-    where: { id: req.params.id },
-    data: { status: 'FROZEN', freezeUntil: until },
-  });
+  const user = await prisma.user.update({ where: { id: target.id }, data: { status: 'FROZEN', freezeUntil: until } });
   await notify(user.id, 'تم تجميد حسابك ❄️', `تم تجميد الحساب مؤقتاً حتى ${until.toLocaleString()}`, 'warning');
   await logAdmin(req.user, 'USER_FREEZE', user.id, { until });
   res.json({ success: true });
 });
 
 const unfreezeUser = asyncHandler(async (req, res) => {
-  const user = await prisma.user.update({
-    where: { id: req.params.id },
-    data: { status: 'ACTIVE', freezeUntil: null },
-  });
+  const target = await guardTarget(req.user, req.params.id);
+  const user = await prisma.user.update({ where: { id: target.id }, data: { status: 'ACTIVE', freezeUntil: null } });
   await notify(user.id, 'تم فك تجميد حسابك ✅', 'يمكنك استخدام التطبيق بشكل طبيعي الآن.', 'success');
   await logAdmin(req.user, 'USER_UNFREEZE', user.id, null);
   res.json({ success: true });
 });
 
 const banUser = asyncHandler(async (req, res) => {
+  const target = await guardTarget(req.user, req.params.id);
   const { reason } = req.body;
-  const user = await prisma.user.update({
-    where: { id: req.params.id },
-    data: { status: 'BANNED', banReason: reason || 'Violation', freezeUntil: null },
+  const user = await prisma.$transaction(async (tx) => {
+    const u = await tx.user.update({ where: { id: target.id }, data: { status: 'BANNED', banReason: reason || 'Violation', freezeUntil: null } });
+    await revokeSessions(tx, target.id); // a banned account is signed out everywhere at once
+    return u;
   });
   await notify(user.id, 'تم حظر حسابك ⛔', `السبب: ${reason || 'مخالفة الشروط'}`, 'warning');
   await logAdmin(req.user, 'USER_BAN', user.id, { reason });
@@ -141,46 +178,49 @@ const banUser = asyncHandler(async (req, res) => {
 });
 
 const grantPoints = asyncHandler(async (req, res) => {
-  const { amount, note } = req.body;
+  // v1.5 endpoint kept for compatibility; it now goes through the v1.6 points engine (atomic, audited ledger).
+  const pointsAdmin = require('../services/pointsAdmin.service');
   let value;
-  try {
-    value = BigInt(String(amount ?? '').trim());
-  } catch (_) {
-    throw new AppError('يجب أن تكون النقاط رقماً صحيحاً', 400);
-  }
+  try { value = BigInt(String(req.body.amount ?? '').trim()); } catch (_) { throw new AppError('يجب أن تكون النقاط رقماً صحيحاً', 400); }
   if (value === 0n) throw new AppError('Amount required', 400);
-  if (value > 100000000n || value < -100000000n) throw new AppError('القيمة كبيرة جداً', 400);
-  let user;
-  try {
-    user = await adjustPoints(
-      req.params.id,
-      value,
-      value > 0n ? 'ADMIN_GRANT' : 'ADMIN_DEDUCT',
-      { note: note || `Admin adjust by ${req.user.id}` },
-    );
-  } catch (err) {
-    if (err.message === 'USER_NOT_FOUND') throw new AppError('المستخدم غير موجود', 404);
-    if (err.message === 'INSUFFICIENT_POINTS') throw new AppError('رصيد المستخدم لا يكفي للخصم', 400);
-    throw err;
+  const r = await pointsAdmin.adjustUser({
+    userId: req.params.id,
+    type: value > 0n ? 'GRANT' : 'DEDUCT',
+    amount: (value > 0n ? value : -value).toString(),
+    reason: String(req.body.reason || req.body.note || '').trim() || 'تعديل إداري',
+    idempotencyKey: req.body.idempotencyKey || `legacy-${crypto.randomUUID()}`,
+    actor: req.user,
+  });
+  if (!r.duplicate) {
+    await notify(req.params.id, value > 0n ? '🎁 هدية من الإدارة' : '⚙️ تعديل رصيد', value > 0n ? `تم إضافة ${value} نقطة إلى حسابك` : `تم خصم ${-value} نقطة من حسابك`, 'reward');
   }
-  await notify(
-    req.params.id,
-    value > 0n ? '🎁 هدية من الإدارة' : '⚙️ تعديل رصيد',
-    value > 0n ? `تم إضافة ${value} نقطة إلى حسابك` : `تم خصم ${-value} نقطة من حسابك`,
-    'reward',
-  );
-  await logAdmin(req.user, 'POINTS_ADJUST', req.params.id, { amount: value.toString(), note });
-  res.json({ success: true, points: user.points.toString() });
+  res.json({ success: true, points: r.balance, balance: r.balance, duplicate: r.duplicate });
 });
 
 const updateRole = asyncHandler(async (req, res) => {
-  const { role } = req.body;
-  if (!['USER', 'ADMIN', 'SUPER_ADMIN', 'MODERATOR', 'FINANCE'].includes(role)) {
-    throw new AppError('Invalid role', 400);
+  const role = String(req.body.role || '');
+  if (!['USER', 'ADMIN', 'SUPER_ADMIN', 'MODERATOR', 'FINANCE'].includes(role)) throw new AppError('Invalid role', 400);
+  // v1.6: only a Super Admin changes roles; nobody changes his own role; SUPER_ADMIN needs re-authentication
+  if (req.user.role !== 'SUPER_ADMIN') throw new AppError('تغيير الأدوار متاح للمشرف العام فقط', 403, 'SUPER_ADMIN_REQUIRED');
+  const target = await guardTarget(req.user, req.params.id);
+  if (target.deletedAt || target.status === 'BANNED') throw new AppError('لا يمكن منح دور لحساب محذوف أو محظور', 400, 'TARGET_NOT_ACTIVE');
+  if (role === 'SUPER_ADMIN') {
+    const pw = String(req.body.confirmPassword || '');
+    const me = await prisma.user.findUnique({ where: { id: req.user.id }, select: { password: true } });
+    if (!pw || !me || !(await bcrypt.compare(pw, me.password))) throw new AppError('أكد كلمة مرورك لمنح صلاحية المشرف العام', 401, 'REAUTH_REQUIRED');
+    if (!target.emailVerified) throw new AppError('لا يمكن منح المشرف العام لبريد غير مؤكد', 400, 'EMAIL_NOT_VERIFIED');
   }
-  const user = await prisma.user.update({ where: { id: req.params.id }, data: { role } });
-  await logAdmin(req.user, 'USER_ROLE', user.id, { role });
-  res.json({ success: true, user: { ...user, password: undefined, points: user.points.toString() } });
+  if (target.role === 'SUPER_ADMIN' && role !== 'SUPER_ADMIN') {
+    const supers = await prisma.user.count({ where: { role: 'SUPER_ADMIN', status: 'ACTIVE', deletedAt: null } });
+    if (supers <= 1) throw new AppError('لا يمكن إزالة آخر مشرف عام', 400, 'LAST_SUPER_ADMIN');
+  }
+  const user = await prisma.$transaction(async (tx) => {
+    const u = await tx.user.update({ where: { id: target.id }, data: { role, ...(role === 'USER' ? { adminPermissions: null } : {}) } });
+    await revokeSessions(tx, target.id); // the new role applies on a fresh sign-in
+    return u;
+  });
+  await logAdmin(req.user, 'USER_ROLE', user.id, { from: target.role, to: role });
+  res.json({ success: true, user: { ...user, password: undefined, adminPermissions: undefined, points: user.points.toString() } });
 });
 
 const listCampaigns = asyncHandler(async (req, res) => {
@@ -262,38 +302,19 @@ const listPurchases = asyncHandler(async (req, res) => {
 });
 
 const approvePurchase = asyncHandler(async (req, res) => {
-  const purchase = await prisma.purchase.findUnique({ where: { id: req.params.id } });
-  if (!purchase) throw new AppError('Not found', 404);
-  if (purchase.status === 'APPROVED') throw new AppError('Already approved', 400);
-  await prisma.purchase.update({
-    where: { id: purchase.id },
-    data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() },
-  });
-  await adjustPoints(purchase.userId, purchase.pointsGiven, 'PURCHASE', {
-    refType: 'Purchase',
-    refId: purchase.id,
-    note: 'Package purchase',
-  });
-  await notify(purchase.userId, '✅ تم اعتماد الشراء', `تم إضافة ${purchase.pointsGiven} نقطة إلى حسابك`, 'success');
-  await logAdmin(req.user, 'PURCHASE_APPROVE', purchase.id, null);
-  res.json({ success: true });
+  // v1.6: conditional PENDING/REJECTED -> APPROVED + points in ONE transaction (a double click cannot pay twice)
+  const payments = require('../services/payments.service');
+  const r = await payments.approve(req.params.id, { actor: req.user, allowFromRejected: true, note: 'Package purchase (manual approval)' });
+  if (r.credited) await notify(r.purchase.userId, '✅ تم اعتماد الشراء', `تم إضافة ${r.purchase.pointsGiven} نقطة إلى حسابك`, 'success');
+  res.json({ success: true, alreadyProcessed: Boolean(r.alreadyProcessed) });
 });
 
 const rejectPurchase = asyncHandler(async (req, res) => {
-  const { reason } = req.body;
-  const existing = await prisma.purchase.findUnique({ where: { id: req.params.id }, select: { id: true, userId: true, notes: true } });
-  if (!existing) throw new AppError('Not found', 404);
-  let notes = { reason: reason || 'Rejected' };
-  try {
-    const old = existing.notes ? JSON.parse(existing.notes) : {};
-    notes = { ...old, reason: reason || 'Rejected' };
-  } catch (_) {}
-  const purchase = await prisma.purchase.update({
-    where: { id: req.params.id },
-    data: { status: 'REJECTED', notes: JSON.stringify(notes) },
-  });
+  // only a PENDING request can be rejected; a paid one goes through the refund flow (points are taken back)
+  const payments = require('../services/payments.service');
+  const reason = String((req.body && req.body.reason) || 'Rejected').slice(0, 300);
+  const purchase = await payments.close(req.params.id, 'REJECTED', { actor: req.user, reason });
   await notify(purchase.userId, '❌ تم رفض الشراء', reason || 'تواصل مع الدعم', 'warning');
-  await logAdmin(req.user, 'PURCHASE_REJECT', purchase.id, { reason });
   res.json({ success: true });
 });
 
@@ -341,74 +362,74 @@ function decryptAdminOtp(payload) {
 }
 
 const listPasswordResetRequests = asyncHandler(async (req, res) => {
-  const status = req.query.status;
+  // v1.6: pending (still valid) requests by default; the code itself is NEVER listed. The e-mail delivery
+  // status is shown; the provider's failure reason only to admins with the 'email' permission.
+  const { hasAdminPermission } = require('../middleware/adminPermissions');
+  const emailLog = require('../services/emailLog.service');
+  const status = String(req.query.status || 'PENDING').toUpperCase();
   const where = {};
-  if (status && ['PENDING', 'USED', 'LOCKED', 'EXPIRED'].includes(status)) where.status = status;
-
-  const items = await prisma.passwordResetToken.findMany({
-    where,
-    orderBy: { createdAt: 'desc' },
-    take: 100,
-    select: {
-      id: true,
-      userId: true,
-      expiresAt: true,
-      usedAt: true,
-      attempts: true,
-      status: true,
-      requestIp: true,
-      revealedAt: true,
-      createdAt: true,
-      encryptedCode: true,
-      user: { select: { id: true, email: true, name: true } },
-    },
+  if (status === 'PENDING') { where.status = 'PENDING'; where.expiresAt = { gt: new Date() }; }
+  else if (['USED', 'LOCKED', 'EXPIRED'].includes(status)) where.status = status;
+  const rows = await prisma.passwordResetToken.findMany({
+    where, orderBy: { createdAt: 'desc' }, take: 100,
+    select: { id: true, userId: true, expiresAt: true, usedAt: true, attempts: true, status: true, requestIp: true, revealedAt: true, createdAt: true, encryptedCode: true, user: { select: { id: true, email: true, name: true } } },
   });
-
-  res.json({ success: true, items });
+  const mails = await emailLog.latestFor('PasswordResetToken', rows.map((r) => r.id));
+  const canSeeReason = hasAdminPermission(req.user, 'email');
+  const canReveal = hasAdminPermission(req.user, 'password_reset_reveal');
+  const items = rows.map(({ encryptedCode, ...r }) => {
+    const m = mails.get(r.id);
+    return {
+      ...r,
+      hasBackupCode: Boolean(encryptedCode),
+      canReveal: canReveal && r.status === 'PENDING' && new Date(r.expiresAt) > new Date(),
+      email: m ? { status: m.status, at: m.createdAt, provider: m.provider, to: m.toMasked, errorCode: canSeeReason ? m.errorCode : (m.status === 'SENT' ? null : 'HIDDEN'), errorMessage: canSeeReason ? m.errorMessage : null } : { status: 'UNKNOWN' },
+    };
+  });
+  res.json({ success: true, items, canReveal });
 });
 
 const revealPasswordResetCode = asyncHandler(async (req, res) => {
+  // route guard: 'password_reset_reveal' permission (Super Admin always). Every reveal is audited.
+  const reason = String((req.body && req.body.reason) || '').trim();
+  if (reason.length < 3) throw new AppError('اكتب سبب كشف الرمز (مثلاً: البريد لا يصل، تم التحقق من هوية المستخدم)', 400, 'REVEAL_REASON_REQUIRED');
   const record = await prisma.passwordResetToken.findUnique({
     where: { id: req.params.id },
-    select: { id: true, status: true, expiresAt: true, encryptedCode: true },
+    select: { id: true, status: true, expiresAt: true, encryptedCode: true, userId: true },
   });
-
   if (!record) throw new AppError('Reset request not found', 404);
   if (record.status !== 'PENDING' || record.expiresAt <= new Date()) {
     throw new AppError('هذا الطلب لم يعد صالحًا.', 400, 'RESET_REQUEST_INVALID');
   }
   if (!record.encryptedCode) throw new AppError('لا يوجد رمز محفوظ لهذا الطلب.', 400, 'RESET_CODE_UNAVAILABLE');
-
   let code;
   try {
     code = decryptAdminOtp(record.encryptedCode);
   } catch {
     throw new AppError('تعذر فك رمز الاستعادة.', 500, 'RESET_CODE_DECRYPT_FAILED');
   }
-
-  await prisma.passwordResetToken.update({
-    where: { id: record.id },
-    data: { revealedAt: new Date() },
-  });
-  await logAdmin(req.user, 'PASSWORD_RESET_CODE_REVEAL', record.id, {
-    userId: record.userId,
-    revealed: true,
-  });
-
-  res.json({ success: true, code });
+  await prisma.passwordResetToken.update({ where: { id: record.id }, data: { revealedAt: new Date() } });
+  await logAdmin(req.user, 'PASSWORD_RESET_CODE_REVEAL', record.id, { userId: record.userId, revealed: true, reason });
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, code, expiresAt: record.expiresAt });
 });
 
 
 const regeneratePasswordResetCode = asyncHandler(async (req, res) => {
+  // v1.6: a new code is e-mailed to the user automatically. The code is returned to the admin only when he
+  // holds 'password_reset_reveal' AND asked for it (deliver: 'reveal'); both cases are audited.
+  const { hasAdminPermission } = require('../middleware/adminPermissions');
   const record = await prisma.passwordResetToken.findUnique({
     where: { id: req.params.id },
-    select: { id: true, userId: true, status: true, user: { select: { email: true, name: true } } },
+    select: { id: true, userId: true, status: true, user: { select: { id: true, email: true, name: true, deletedAt: true } } },
   });
-  if (!record) throw new AppError('Reset request not found', 404);
+  if (!record || !record.user || record.user.deletedAt) throw new AppError('Reset request not found', 404);
+  const wantsReveal = String((req.body && req.body.deliver) || 'email') === 'reveal';
+  if (wantsReveal && !hasAdminPermission(req.user, 'password_reset_reveal')) throw new AppError('Missing admin permission: password_reset_reveal', 403, 'ADMIN_PERMISSION_DENIED');
 
   const now = new Date();
   const rawCode = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-  const ttlMin = Math.max(1, Math.min(env.PASSWORD_RESET_TTL_MIN || 10, 60));
+  const ttlMin = Math.max(10, Math.min(Number(env.PASSWORD_RESET_TTL_MIN) || 10, 15));
   const tokenHash = crypto.createHmac('sha256', adminResetOtpKey()).update(`${record.userId}:${rawCode}`).digest('hex');
   const encryptedCode = (() => {
     const iv = crypto.randomBytes(12);
@@ -417,32 +438,21 @@ const regeneratePasswordResetCode = asyncHandler(async (req, res) => {
     const tag = cipher.getAuthTag();
     return `${iv.toString('base64url')}.${tag.toString('base64url')}.${ciphertext.toString('base64url')}`;
   })();
-
-  await prisma.passwordResetToken.updateMany({
-    where: { userId: record.userId, status: 'PENDING' },
-    data: { status: 'EXPIRED', usedAt: now },
-  });
+  await prisma.passwordResetToken.updateMany({ where: { userId: record.userId, status: 'PENDING' }, data: { status: 'EXPIRED', usedAt: now } });
   const fresh = await prisma.passwordResetToken.create({
-    data: {
-      userId: record.userId,
-      tokenHash,
-      encryptedCode,
-      expiresAt: new Date(Date.now() + ttlMin * 60 * 1000),
-      attempts: 0,
-      status: 'PENDING',
-      requestIp: req.ip || null,
-    },
+    data: { userId: record.userId, tokenHash, encryptedCode, expiresAt: new Date(Date.now() + ttlMin * 60 * 1000), attempts: 0, status: 'PENDING', requestIp: req.ip || null },
   });
-
-  // Password recovery is admin-manual only. Regeneration must never invoke
-  // a transactional email provider; the admin copies/shares the code manually.
-  const delivered = false;
-
-  await logAdmin(req.user, 'PASSWORD_RESET_CODE_REGENERATE', fresh.id, {
-    userId: record.userId,
-    delivered,
-  });
-  res.json({ success: true, id: fresh.id, code: rawCode, delivered, expiresAt: fresh.expiresAt, user: record.user });
+  let delivered = false;
+  let emailError = null;
+  try {
+    await mailer.sendPasswordResetCode(record.user.email, rawCode, ttlMin, { userId: record.userId, refType: 'PasswordResetToken', refId: fresh.id });
+    delivered = true;
+  } catch (err) {
+    emailError = err.emailErrorCode || err.code || 'SEND_FAILED';
+  }
+  await logAdmin(req.user, 'PASSWORD_RESET_CODE_REGENERATE', fresh.id, { userId: record.userId, delivered, emailError, revealed: wantsReveal });
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, id: fresh.id, delivered, emailError, expiresAt: fresh.expiresAt, user: { id: record.user.id, email: record.user.email, name: record.user.name }, ...(wantsReveal ? { code: rawCode } : {}) });
 });
 
 const cancelPasswordResetRequest = asyncHandler(async (req, res) => {
@@ -732,7 +742,7 @@ const adminLogs = asyncHandler(async (req, res) => {
 
 
 const bcrypt = require('bcrypt');
-const { ALL_PERMISSIONS } = require('../middleware/adminPermissions');
+const { ALL_PERMISSIONS, sanitizePermissions, effectivePermissions, ROLE_DEFAULTS } = require('../middleware/adminPermissions');
 
 const listAdAnalytics = asyncHandler(async (req, res) => {
   const days = Math.min(Math.max(parseInt(req.query.days || '30', 10), 1), 365);
@@ -782,7 +792,7 @@ const listAdmins = asyncHandler(async (_req, res) => {
     select: { id:true, name:true, email:true, role:true, status:true, freezeUntil:true, adminPermissions:true, createdAt:true, lastLoginAt:true }
   });
   // isProtected: the primary super admin cannot be edited, frozen or deleted (enforced below); the panel hides those buttons
-  res.json({ success:true, items: admins.map(a => ({ ...a, isProtected: isProtectedAdminEmail(a.email) })) });
+  res.json({ success:true, permissions: ALL_PERMISSIONS, roleDefaults: ROLE_DEFAULTS, items: admins.map(a => ({ ...a, effectivePermissions: effectivePermissions(a), isProtected: isProtectedAdminEmail(a.email) })) });
 });
 
 // the primary super admin (from the hosting secrets; the historical default address is kept protected too)
@@ -798,7 +808,7 @@ const createAdmin = asyncHandler(async (req, res) => {
   const role = String(req.body.role || 'ADMIN');
   if (!email || !name || password.length < 8) throw new AppError('Name, email and password (8+ chars) required', 400);
   if (!['ADMIN','MODERATOR','FINANCE'].includes(role)) throw new AppError('Invalid admin role', 400);
-  const permissions = Array.isArray(req.body.permissions) ? req.body.permissions.filter(p => ALL_PERMISSIONS.includes(p) || p === '*') : [];
+  const permissions = sanitizePermissions(req.body.permissions); // [] = the role defaults (least privilege)
   const exists = await prisma.user.findUnique({ where:{ email } });
   if (exists) throw new AppError('Email already exists', 409);
   const hash = await bcrypt.hash(password, env.BCRYPT_ROUNDS);
@@ -810,27 +820,57 @@ const createAdmin = asyncHandler(async (req, res) => {
 const updateAdmin = asyncHandler(async (req, res) => {
   const id = req.params.id;
   const target = await prisma.user.findUnique({ where:{id} });
-  if (!target || !['ADMIN','SUPER_ADMIN','MODERATOR','FINANCE'].includes(target.role)) throw new AppError('Admin not found',404);
+  if (!target || !STAFF.includes(target.role)) throw new AppError('Admin not found',404);
   if (isProtectedAdminEmail(target.email)) throw new AppError('Primary super admin is protected',403);
+  const self = target.id === req.user.id;
   const data = {};
-  if (req.body.name !== undefined) data.name = String(req.body.name).trim();
-  if (req.body.role && ['ADMIN','MODERATOR','FINANCE'].includes(req.body.role)) data.role = req.body.role;
-  if (Array.isArray(req.body.permissions)) data.adminPermissions = req.body.permissions.filter(p => ALL_PERMISSIONS.includes(p) || p === '*');
-  if (req.body.status === 'ACTIVE') { data.status='ACTIVE'; data.freezeUntil=null; }
-  if (req.body.status === 'FROZEN') { data.status='FROZEN'; data.freezeUntil=new Date(Date.now()+env.FREEZE_DURATION_MIN*60000); }
-  if (req.body.password) data.password = await bcrypt.hash(String(req.body.password), env.BCRYPT_ROUNDS);
-  const admin = await prisma.user.update({ where:{id}, data });
-  await logAdmin(req.user,'ADMIN_UPDATE',id,{ fields:Object.keys(data) });
-  res.json({success:true,admin:{id:admin.id,name:admin.name,email:admin.email,role:admin.role,status:admin.status,freezeUntil:admin.freezeUntil,adminPermissions:admin.adminPermissions}});
+  let revoke = false;
+  if (req.body.name !== undefined) data.name = String(req.body.name).trim().slice(0, 100);
+  if (req.body.role && req.body.role !== target.role) {
+    if (self) throw new AppError('لا يمكنك تغيير دورك بنفسك', 403, 'SELF_ROLE_CHANGE');
+    if (!['ADMIN','MODERATOR','FINANCE'].includes(req.body.role)) throw new AppError('Invalid admin role', 400);
+    if (target.role === 'SUPER_ADMIN') throw new AppError('استخدم إدارة الأدوار لتغيير دور مشرف عام', 400, 'USE_ROLE_ENDPOINT');
+    data.role = req.body.role;
+  }
+  if (Array.isArray(req.body.permissions)) {
+    if (self) throw new AppError('لا يمكنك تعديل صلاحياتك بنفسك', 403, 'SELF_PERMISSION_CHANGE');
+    data.adminPermissions = sanitizePermissions(req.body.permissions);
+  }
+  if (req.body.status === 'ACTIVE' || req.body.status === 'FROZEN') {
+    if (self) throw new AppError('لا يمكنك تجميد حسابك', 403, 'SELF_STATUS_CHANGE');
+    data.status = req.body.status;
+    data.freezeUntil = req.body.status === 'FROZEN' ? new Date(Date.now()+env.FREEZE_DURATION_MIN*60000) : null;
+    revoke = req.body.status === 'FROZEN';
+  }
+  if (req.body.password) {
+    if (String(req.body.password).length < 10) throw new AppError('كلمة مرور المشرف 10 أحرف على الأقل', 400, 'WEAK_PASSWORD');
+    data.password = await bcrypt.hash(String(req.body.password), env.BCRYPT_ROUNDS);
+    revoke = true;
+  }
+  const admin = await prisma.$transaction(async (tx) => {
+    const a = await tx.user.update({ where:{id}, data });
+    if (revoke) await revokeSessions(tx, id);
+    return a;
+  });
+  await logAdmin(req.user,'ADMIN_UPDATE',id,{ fields:Object.keys(data).filter((k) => k !== 'password'), passwordChanged: Boolean(data.password), permissions: data.adminPermissions });
+  res.json({success:true,admin:{id:admin.id,name:admin.name,email:admin.email,role:admin.role,status:admin.status,freezeUntil:admin.freezeUntil,adminPermissions:admin.adminPermissions,effectivePermissions:effectivePermissions(admin)}});
 });
 
 const deleteAdmin = asyncHandler(async (req,res) => {
+  // v1.6: removing an admin = revoking the admin access (the account and its audit history stay).
   const target = await prisma.user.findUnique({ where:{id:req.params.id}, select:{id:true,email:true,role:true} });
-  if (!target || !['ADMIN','SUPER_ADMIN','MODERATOR','FINANCE'].includes(target.role)) throw new AppError('Admin not found',404);
+  if (!target || !STAFF.includes(target.role)) throw new AppError('Admin not found',404);
   if (isProtectedAdminEmail(target.email) || target.id === req.user.id) throw new AppError('Protected admin',403);
-  await prisma.user.delete({ where:{id:target.id} });
-  await logAdmin(req.user,'ADMIN_DELETE',target.id,{email:target.email});
-  res.json({success:true});
+  if (target.role === 'SUPER_ADMIN') {
+    const supers = await prisma.user.count({ where: { role: 'SUPER_ADMIN', status: 'ACTIVE', deletedAt: null } });
+    if (supers <= 1) throw new AppError('لا يمكن إزالة آخر مشرف عام', 400, 'LAST_SUPER_ADMIN');
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({ where:{id:target.id}, data:{ role:'USER', adminPermissions: null } });
+    await revokeSessions(tx, target.id);
+  });
+  await logAdmin(req.user,'ADMIN_REVOKE',target.id,{email:target.email, previousRole: target.role});
+  res.json({success:true, revoked:true});
 });
 
 module.exports = {

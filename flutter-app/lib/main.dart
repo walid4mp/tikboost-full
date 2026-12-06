@@ -38,6 +38,8 @@ import 'screens/shop_screen.dart';
 import 'screens/signup_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/admob_service.dart';
+import 'services/app_state_service.dart';
+import 'widgets/app_gate.dart';
 import 'services/sound_service.dart';
 import 'services/socket_service.dart';
 import 'services/local_notification_service.dart';
@@ -187,6 +189,21 @@ class _TikbozAppState extends ConsumerState<TikbozApp> with WidgetsBindingObserv
     PushNotificationService.instance.onOpenNotifications = () {
       if (ref.read(authProvider).state.loggedIn) _router.push('/notifications');
     };
+    // v1.6: maintenance / update policy from the server (also hooks the API client's MAINTENANCE answers)
+    ref.read(appStateProvider);
+  }
+
+  /// Back in the foreground: re-check maintenance/updates and refresh the balance, VIP and referral
+  /// numbers (an admin may have granted points or VIP meanwhile).
+  Future<void> _refreshOnResume() async {
+    unawaited(ref.read(appStateProvider).refresh());
+    final auth = ref.read(authProvider);
+    if (!auth.state.loggedIn) return;
+    try {
+      await auth.refreshCurrentUser();
+    } catch (_) {
+      // offline: keep the cached profile
+    }
   }
 
   void _startAutomaticInterstitialTimer() {
@@ -222,6 +239,7 @@ class _TikbozAppState extends ConsumerState<TikbozApp> with WidgetsBindingObserv
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshOnResume());
       PushNotificationService.instance.onAppResumed();
       _maybeShowAutomaticInterstitial();
     }
@@ -371,7 +389,7 @@ class _TikbozAppState extends ConsumerState<TikbozApp> with WidgetsBindingObserv
               textDirection: i18n.direction,
               child: KeyedSubtree(
                 key: ValueKey<String>('lang-${i18n.lang}'),
-                child: child ?? const SizedBox.shrink(),
+                child: AppGate(router: _router, child: child ?? const SizedBox.shrink()),
               ),
             ),
           ),

@@ -25,10 +25,10 @@ class _PaymentHistoryScreenState extends State<PaymentHistoryScreen> {
   }
 
   String statusText(String status) => switch (status) {
-    'APPROVED' => 'تمت الموافقة', 'REJECTED' => 'مرفوض', 'REFUNDED' => 'مسترجع', _ => 'قيد المراجعة'
+    'APPROVED' => 'تمت الموافقة', 'REJECTED' => 'مرفوض', 'REFUNDED' => 'مسترجع', 'FAILED' => 'فشل الدفع', 'CANCELLED' => 'ملغى', _ => 'قيد المراجعة'
   };
   Color statusColor(String status) => switch (status) {
-    'APPROVED' => AppColors.success, 'REJECTED' => AppColors.red, 'REFUNDED' => Colors.orange, _ => AppColors.blue
+    'APPROVED' => AppColors.success, 'REJECTED' => AppColors.red, 'FAILED' => AppColors.red, 'CANCELLED' => AppColors.textMuted, 'REFUNDED' => Colors.orange, _ => AppColors.blue
   };
 
   @override void initState() { super.initState(); load(); }

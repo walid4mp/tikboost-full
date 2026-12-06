@@ -21,23 +21,66 @@ class _ReferralsScreenState extends ConsumerState<ReferralsScreen> {
   @override
   void initState() { super.initState(); load(); }
 
+  String? error;
+
   Future<void> load() async {
+    setState(() { loading = data == null; error = null; });
     try {
       final r = await ApiClient.instance.dio.get('/referrals');
-      setState(() => data = r.data as Map<String, dynamic>);
-    } catch (_) {} finally { setState(() => loading = false); }
+      if (mounted) setState(() => data = Map<String, dynamic>.from(r.data as Map));
+    } catch (e) {
+      if (mounted) setState(() => error = userFriendlyApiError(e));
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
   }
+
+  Widget _stat(String value, String label, Color color) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.border)),
+          child: Column(children: [
+            Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: color)),
+            const SizedBox(height: 2),
+            Text(label, style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
+          ]),
+        ),
+      );
+
+  String _statusLabel(String s) => s == 'QUALIFIED' ? 'مؤهلة' : s == 'PENDING' ? 'قيد الانتظار' : s == 'REJECTED' ? 'مرفوضة' : s;
 
   @override
   Widget build(BuildContext context) {
-    if (loading) return const Center(child: CircularProgressIndicator());
+    if (loading) {
+      return Scaffold(appBar: AppBar(title: const Text('الإحالات')), body: const Center(child: CircularProgressIndicator()));
+    }
+    if (data == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('الإحالات')),
+        body: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.wifi_off_rounded, size: 48, color: AppColors.textMuted),
+            const SizedBox(height: 10),
+            Text(error ?? 'تعذر تحميل البيانات', textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            ElevatedButton(onPressed: load, child: const Text('إعادة المحاولة')),
+          ]),
+        ),
+      );
+    }
     final d = data ?? {};
+    final referees = (d['referrals'] as List?) ?? const [];
+    final next = d['nextMilestone'] is Map ? Map<String, dynamic>.from(d['nextMilestone'] as Map) : null;
+    final progress = ((d['progressPct'] as num?)?.toDouble() ?? 0) / 100;
+    final adminAdjusted = (d['adminAdjusted'] as num?)?.toInt() ?? 0;
     final code = d['code'] ?? '';
     final link = d['link'] ?? '';
     final downloadUrl = '${d['downloadUrl'] ?? AppConfig.downloadUrl ?? ''}';
     return Scaffold(
       appBar: AppBar(title: const Text('الإحالات')),
-      body: ListView(
+      body: RefreshIndicator(
+        onRefresh: load,
+        child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Container(
@@ -61,6 +104,32 @@ class _ReferralsScreenState extends ConsumerState<ReferralsScreen> {
                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
             ]),
           ),
+          const SizedBox(height: 12),
+          Row(children: [
+            _stat('${d['successful'] ?? d['friends'] ?? 0}', 'إحالات ناجحة', AppColors.success),
+            const SizedBox(width: 8),
+            _stat('${d['pending'] ?? 0}', 'قيد الانتظار', AppColors.warning),
+            const SizedBox(width: 8),
+            _stat('${d['rewardCount'] ?? 0}', 'تُحتسب للمكافآت', AppColors.blue),
+          ]),
+          if (adminAdjusted != 0) ...[
+            const SizedBox(height: 8),
+            Text('يشمل العدد تعديلاً من الإدارة: $adminAdjusted', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          ],
+          if (next != null) ...[
+            const SizedBox(height: 14),
+            Card(child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('المكافأة القادمة: ${next['points'] ?? 0} نقطة عند ${next['count'] ?? 0} إحالة', style: const TextStyle(fontWeight: FontWeight.w800)),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: LinearProgressIndicator(value: progress.clamp(0.0, 1.0), minHeight: 10, backgroundColor: AppColors.border, color: AppColors.success),
+                ),
+              ]),
+            )),
+          ],
           const SizedBox(height: 20),
           Card(child: Padding(
             padding: const EdgeInsets.all(14),
@@ -96,10 +165,20 @@ class _ReferralsScreenState extends ConsumerState<ReferralsScreen> {
             ]),
           )),
           const SizedBox(height: 10),
-          Card(child: ListTile(
+          Card(child: ExpansionTile(
             leading: const Icon(Icons.person_add, color: AppColors.blue),
             title: const Text('قائمة الأصدقاء'),
-            subtitle: Text('انضم ${(d['referrals'] as List?)?.length ?? 0} أصدقاء'),
+            subtitle: Text('عدد الأصدقاء: ${referees.length}'),
+            children: [
+              for (final r in referees.take(100))
+                if (r is Map)
+                  ListTile(
+                    dense: true,
+                    title: Text('${r['name'] ?? ''}'.trim().isEmpty ? '${r['email'] ?? ''}' : '${r['name']}'),
+                    subtitle: Text('${r['email'] ?? ''}', textDirection: TextDirection.ltr),
+                    trailing: Text(_statusLabel('${r['status'] ?? ''}'), style: TextStyle(color: '${r['status']}' == 'QUALIFIED' ? AppColors.success : AppColors.textMuted, fontWeight: FontWeight.w700)),
+                  ),
+            ],
           )),
           const SizedBox(height: 10),
           Card(child: ListTile(
@@ -120,6 +199,7 @@ class _ReferralsScreenState extends ConsumerState<ReferralsScreen> {
             style: TextStyle(color: AppColors.textMuted, fontSize: 12.5, height: 1.6),
           ),
         ],
+      ),
       ),
     );
   }

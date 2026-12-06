@@ -5,6 +5,8 @@ const { AppError } = require('../utils/errors');
 const { signAccess, signRefresh, verifyRefresh } = require('../utils/jwt');
 const { truthyIp, randomToken } = require('../utils/helpers');
 const { setAuthCookies } = require('../utils/authCookies');
+const { adminLoginLimiter } = require('../middleware/authRateLimit');
+const { effectivePermissions } = require('../middleware/adminPermissions');
 
 const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN', 'MODERATOR', 'FINANCE'];
 
@@ -22,7 +24,7 @@ async function issueAdminTokens(user) {
   return { accessToken, refreshToken };
 }
 
-r.post('/login', async (req, res, next) => {
+r.post('/login', adminLoginLimiter, async (req, res, next) => {
   try {
     const email = String(req.body.email || '').trim().toLowerCase();
     const password = String(req.body.password || '');
@@ -36,7 +38,7 @@ r.post('/login', async (req, res, next) => {
     if (!ADMIN_ROLES.includes(user.role)) {
       return res.status(403).json({ success: false, message: 'Not an admin' });
     }
-    if (user.status === 'BANNED') throw new AppError('Account banned', 403);
+    if (user.status === 'BANNED' || user.deletedAt) throw new AppError('Account banned', 403);
     if (user.status === 'FROZEN' && user.freezeUntil && user.freezeUntil > new Date()) {
       throw new AppError('Account frozen', 403);
     }
@@ -53,7 +55,7 @@ r.post('/login', async (req, res, next) => {
       success: true,
       accessToken,
       refreshToken,
-      admin: { id: user.id, name: user.name, email: user.email, role: user.role, status: user.status, adminPermissions: user.adminPermissions },
+      admin: { id: user.id, name: user.name, email: user.email, role: user.role, status: user.status, adminPermissions: user.adminPermissions, effectivePermissions: effectivePermissions(user) },
     });
   } catch (e) {
     next(e);

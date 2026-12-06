@@ -2,6 +2,8 @@ const prisma = require('../config/db');
 const env = require('../config/env');
 const { AppError } = require('../utils/errors');
 const { adjustPoints } = require('../services/points.service');
+const taskBonus = require('../services/taskBonus.service');
+const { getSettings } = require('../services/appSettings.service');
 const { getIO } = require('../sockets/io');
 const { truthyIp, asyncHandler } = require('../utils/helpers');
 const {
@@ -40,30 +42,39 @@ const feed = asyncHandler(async (req, res) => {
     },
   });
 
+  // The "+5" bonus is computed for THIS viewer from the admin rules (no value is fixed in the app).
+  const settings = await getSettings();
+  const now = new Date();
+  const limits = await taskBonus.limitState(prisma, req.user.id, settings, now);
   const tasks = campaigns
     .filter((campaign) => Number(campaign.completed) < Number(campaign.quantity))
-    .map((campaign) => ({
-      id: campaign.id,
-      type: campaign.type,
-      targetUrl: campaign.targetUrl,
-      targetUsername: campaign.targetUsername,
-      commentText: campaign.commentText,
-      rewardPoints: (Number(campaign.perTaskReward) + Number(campaign.vipBonusPoints || 0n)),
-      vip: Boolean(campaign.vipPriority),
-      vipBonusPoints: Number(campaign.vipBonusPoints || 0n),
-      quantity: campaign.quantity,
-      completed: campaign.completed,
-      status: campaign.status,
-      targetGender: campaign.targetGender,
-      targetCountry: campaign.targetCountry,
-      vipPriority: campaign.vipPriority,
-      vipBonusPoints: campaign.vipBonusPoints.toString(),
-      owner: {
-        id: campaign.owner.id,
-        name: campaign.owner.name,
-        avatar: campaign.owner.avatarUrl,
-      },
-    }));
+    .map((campaign) => {
+      const bonus = limits.ok ? taskBonus.rawBonus(settings, req.user, campaign, now) : 0n;
+      const base = BigInt(campaign.perTaskReward);
+      return {
+        id: campaign.id,
+        type: campaign.type,
+        targetUrl: campaign.targetUrl,
+        targetUsername: campaign.targetUsername,
+        commentText: campaign.commentText,
+        rewardPoints: Number(base + bonus),
+        baseRewardPoints: Number(base),
+        bonusPoints: Number(bonus),
+        vip: Boolean(campaign.vipPriority),
+        quantity: campaign.quantity,
+        completed: campaign.completed,
+        status: campaign.status,
+        targetGender: campaign.targetGender,
+        targetCountry: campaign.targetCountry,
+        vipPriority: campaign.vipPriority,
+        vipBonusPoints: bonus.toString(),
+        owner: {
+          id: campaign.owner.id,
+          name: campaign.owner.name,
+          avatar: campaign.owner.avatarUrl,
+        },
+      };
+    });
 
   res.json({ success: true, tasks, count: tasks.length });
 });
@@ -85,6 +96,11 @@ const execute = asyncHandler(async (req, res) => {
   if (last && Date.now() - last.createdAt.getTime() < env.TASK_COOLDOWN_SECONDS * 1000) {
     throw new AppError(`Please wait ${env.TASK_COOLDOWN_SECONDS}s between tasks`, 429, 'COOLDOWN');
   }
+
+  // Bonus (the "+5" rule) is decided by the server before the task is recorded, limits included.
+  const settings = await getSettings();
+  const pre = await prisma.campaign.findUnique({ where: { id: campaignId }, select: { type: true, vipPriority: true, perTaskReward: true } });
+  const bonusInfo = pre ? await taskBonus.bonusFor(prisma, { user: req.user, campaign: pre, settings }) : { points: 0n };
 
   let result;
   try {
@@ -116,7 +132,7 @@ const execute = asyncHandler(async (req, res) => {
             data: {
               campaignId,
               executorId: req.user.id,
-              rewardPoints: BigInt(campaign.perTaskReward) + BigInt(campaign.vipBonusPoints || 0n),
+              rewardPoints: BigInt(campaign.perTaskReward) + bonusInfo.points,
               status: 'VERIFIED',
               verifiedAt: new Date(),
               ip: truthyIp(req),
@@ -157,11 +173,16 @@ const execute = asyncHandler(async (req, res) => {
     throw error;
   }
 
-  const user = await adjustPoints(req.user.id, result.task.rewardPoints, 'TASK_REWARD', {
+  let user = await adjustPoints(req.user.id, BigInt(result.task.rewardPoints) - bonusInfo.points, 'TASK_REWARD', {
     refType: 'Task',
     refId: result.task.id,
     note: 'Task reward',
+    kind: 'TASK_REWARD',
+    idempotencyKey: `task:${result.task.id}`,
   });
+  if (bonusInfo.points > 0n) {
+    user = (await taskBonus.payBonus(req.user.id, result.task.id, bonusInfo.points)) || user;
+  }
 
   const notifySvc = require('../services/notifications.service');
   await notifySvc.notify(
@@ -176,7 +197,6 @@ const execute = asyncHandler(async (req, res) => {
     quantity: result.campaign.quantity,
   });
 
-  const settings = await require('../services/appSettings.service').getSettings();
   const milestoneCount = Math.max(1, Number(settings.ads?.followMilestoneCount || 10));
   const completedFollowerTasks = result.campaign.type === 'FOLLOWERS'
     ? await prisma.task.count({ where: { executorId: req.user.id, status: 'VERIFIED', campaign: { type: 'FOLLOWERS' } } })
@@ -190,6 +210,7 @@ const execute = asyncHandler(async (req, res) => {
     success: true,
     task: result.task,
     balance: user.points.toString(),
+    bonusPoints: bonusInfo.points.toString(),
     adMilestone: showFollowMilestoneAd ? { show: true, type: settings.ads?.followMilestoneAdType || 'INTERSTITIAL', completed: completedFollowerTasks, threshold: milestoneCount } : { show: false },
   });
 });

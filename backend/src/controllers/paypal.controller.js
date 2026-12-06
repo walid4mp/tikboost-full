@@ -21,6 +21,7 @@ async function paypalAccessToken() {
 
 const createOrder = asyncHandler(async (req, res) => {
   const settings = await getSettings();
+  if (settings.payments?.playBillingOnly) throw new AppError('اشترِ النقاط عبر Google Play داخل التطبيق.', 403, 'PLAY_BILLING_ONLY');
   const paypalMethod = (settings.payments?.methods || []).find((method) => method.key === 'paypal');
   if (!paypalMethod || paypalMethod.enabled !== true || paypalMethod.type !== 'paypal') {
     throw new AppError('الدفع التلقائي عبر PayPal غير مفعّل من لوحة الإدارة.', 403, 'PAYPAL_DISABLED');
@@ -88,10 +89,36 @@ const captureOrder = asyncHandler(async (req, res) => {
     const locked = await tx.purchase.findUnique({ where: { id: purchase.id } });
     if (!locked || locked.status === 'APPROVED') return;
     if (locked.status !== 'PENDING' || locked.reference !== orderId) throw new AppError('تغيرت حالة طلب الدفع.', 409, 'PAYPAL_STATE_CHANGED');
-    await tx.purchase.update({ where: { id: purchase.id }, data: { status: 'APPROVED', approvedAt: new Date(), reference: captureId, notes: JSON.stringify({ paymentProvider: 'paypal', automatic: true, orderId, captureId, verifiedStatus: 'COMPLETED' }) } });
-    await adjustPoints(purchase.userId, purchase.pointsGiven, 'PURCHASE', { refType: 'Purchase', refId: purchase.id, note: `PayPal capture ${captureId}` }, tx);
+    await tx.purchase.update({ where: { id: purchase.id }, data: { status: 'APPROVED', approvedAt: new Date(), reference: captureId, providerRef: `paypal:${captureId}`, notes: JSON.stringify({ paymentProvider: 'paypal', automatic: true, orderId, captureId, verifiedStatus: 'COMPLETED' }) } });
+    await adjustPoints(purchase.userId, purchase.pointsGiven, 'PURCHASE', { kind: 'PURCHASE', refType: 'Purchase', refId: purchase.id, idempotencyKey: `purchase:${purchase.id}`, note: `PayPal capture ${captureId}` }, tx);
   }, { isolationLevel: 'Serializable' });
   res.json({ success: true, status: 'APPROVED', pointsGiven: purchase.pointsGiven.toString() });
 });
 
-module.exports = { createOrder, captureOrder };
+/**
+ * POST /api/payments/paypal/webhook — PayPal notification. Trusted only after PayPal itself verified the
+ * signature (PAYPAL_WEBHOOK_ID); recorded once per event id (a replay is acknowledged but never re-processed).
+ */
+const webhook = asyncHandler(async (req, res) => {
+  const payments = require('../services/payments.service');
+  const event = req.body || {};
+  const raw = JSON.stringify(event);
+  if (!event.id || !event.event_type) return res.status(400).json({ success: false, code: 'BAD_EVENT' });
+  const sig = await payments.verifyPaypalSignature(req.headers, event).catch((e) => ({ ok: false, reason: e.message }));
+  const rec = await payments.recordEvent('paypal', event.id, event.event_type, raw);
+  if (rec.duplicate) return res.json({ success: true, duplicate: true });
+  if (!sig.ok) {
+    await payments.finishEvent(rec.event.id, 'REJECTED', { error: `SIGNATURE_${sig.reason}` });
+    return res.status(sig.reason === 'NOT_CONFIGURED' ? 503 : 400).json({ success: false, code: 'SIGNATURE_NOT_VERIFIED' });
+  }
+  try {
+    const out = await payments.handlePaypalEvent(event);
+    await payments.finishEvent(rec.event.id, out.status, { purchaseId: out.purchaseId || null, error: out.error || null });
+    return res.json({ success: true, status: out.status });
+  } catch (err) {
+    await payments.finishEvent(rec.event.id, 'REJECTED', { error: err.message });
+    throw err;
+  }
+});
+
+module.exports = { createOrder, captureOrder, webhook };

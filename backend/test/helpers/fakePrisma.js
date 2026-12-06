@@ -17,9 +17,18 @@ const UNIQUE = {
   appSetting: [['key']],
   dailyUsage: [['userId', 'dayKey']],
   refreshToken: [['token']],
+  pointLog: [['idempotencyKey']],
+  pointBatch: [['idempotencyKey']],
+  purchase: [['providerRef']],
+  paymentEvent: [['provider', 'eventId']],
+  vipRewardClaim: [['userId', 'kind', 'dayKey']],
+  referralAdjustment: [['idempotencyKey']],
+  referralMilestoneAward: [['userId', 'milestone']],
+  appRelease: [['build']],
+  pointPackage: [['slug']],
 };
 const DEFAULTS = {
-  user: () => ({ role: 'USER', status: 'ACTIVE', points: 0n, totalEarned: 0n, totalSpent: 0n, emailVerified: false, emailVerifiedAt: null, authProvider: 'PASSWORD', sessionVersion: 0, deletedAt: null, signupIp: null, deviceId: null, fcmToken: null, referredById: null, freezeUntil: null, banReason: null, avatarUrl: null, gender: null, countryCode: null, lastIp: null, lastLoginAt: null, adminPermissions: null, vipProUntil: null }),
+  user: () => ({ role: 'USER', status: 'ACTIVE', points: 0n, totalEarned: 0n, totalSpent: 0n, emailVerified: false, emailVerifiedAt: null, authProvider: 'PASSWORD', sessionVersion: 0, deletedAt: null, signupIp: null, deviceId: null, fcmToken: null, referredById: null, freezeUntil: null, banReason: null, avatarUrl: null, gender: null, countryCode: null, lastIp: null, lastLoginAt: null, adminPermissions: null, vipProUntil: null, referralAdjustTotal: 0, referralAdjustReward: 0, vipPlanKey: null }),
   emailOtp: () => ({ attempts: 0, consumedAt: null, requestIp: null }),
   referralInvite: () => ({ status: 'PENDING', rejectReason: null, qualifiedAt: null, isLegacy: false }),
   referralWheelPrize: () => ({ points: 0n, type: 'POINTS', giftText: null, weight: 10, color: '#7c4dff', isActive: true, sortOrder: 0 }),
@@ -31,6 +40,16 @@ const DEFAULTS = {
   task: () => ({ status: 'PENDING' }),
   passwordResetToken: () => ({ attempts: 0, status: 'PENDING', usedAt: null }),
   refreshToken: () => ({ revoked: false }),
+  pointLog: () => ({ refType: null, refId: null, note: null, actorId: null, balanceBefore: null, kind: null, idempotencyKey: null, batchId: null }),
+  pointBatch: () => ({ kind: 'BULK_GRANT', status: 'PENDING', totalUsers: 0, processedUsers: 0, grantedUsers: 0, skippedUsers: 0, totalPoints: 0n, lastError: null, finishedAt: null, updatedAt: new Date() }),
+  purchase: () => ({ status: 'PENDING', offerId: null, reference: null, approvedById: null, approvedAt: null, notes: null, providerRef: null, failedAt: null, cancelledAt: null, refundedAt: null, refundShortfall: 0n, updatedAt: new Date() }),
+  pointPackage: () => ({ currency: 'USD', bonusPoints: 0n, isActive: true, sortOrder: 0, description: null, badge: null, discountPct: 0, offerStartsAt: null, offerEndsAt: null }),
+  paymentEvent: () => ({ status: 'RECEIVED', purchaseId: null, error: null, processedAt: null }),
+  vipSubscription: () => ({ priceCents: 1000, currency: 'USD', status: 'PENDING', method: 'manual_transfer', reference: null, planKey: null, notes: null, startsAt: null, expiresAt: null, kind: null, durationDays: null, actorId: null, suspendedAt: null, remainingMs: null, cancelledAt: null, updatedAt: new Date() }),
+  emailLog: () => ({ userId: null, providerMessageId: null, errorCode: null, errorMessage: null, refType: null, refId: null }),
+  referralAdjustment: () => ({ countsForRewards: false, rewardGranted: false, rewardPoints: 0n }),
+  appRelease: () => ({ notesAr: null, notesEn: null, forceUpdate: false, minSupportedBuild: null, downloadUrl: null, playUrl: null, createdById: null }),
+  adminLog: () => ({ targetId: null, meta: null }),
 };
 // Relations the services/controllers `include`; an unknown relation throws so tests can never pass on silently-missing joins.
 const RELATIONS = {
@@ -38,8 +57,14 @@ const RELATIONS = {
   referralSpin: { user: ['userId', 'user'] },
   referralInvite: { referrer: ['referrerId', 'user'], referee: ['refereeId', 'user'] },
   referralContestAward: { user: ['userId', 'user'] },
+  pointLog: { user: ['userId', 'user'] },
+  purchase: { user: ['userId', 'user'], package: ['packageId', 'pointPackage'] },
+  vipSubscription: { user: ['userId', 'user'] },
+  referralAdjustment: { user: ['userId', 'user'] },
+  adminLog: { actor: ['actorId', 'user'] },
+  passwordResetToken: { user: ['userId', 'user'] },
 };
-const MODELS = ['user', 'emailOtp', 'referralInvite', 'referralWheelPrize', 'referralSpin', 'referralWheelRound', 'referralContestAward', 'wheelPrize', 'pointPackage', 'spinLog', 'appSetting', 'pointLog', 'notification', 'refreshToken', 'deviceToken', 'passwordResetToken', 'adImpression', 'rewardSession', 'dailyUsage', 'campaign', 'task', 'adminLog'];
+const MODELS = ['user', 'emailOtp', 'referralInvite', 'referralWheelPrize', 'referralSpin', 'referralWheelRound', 'referralContestAward', 'wheelPrize', 'pointPackage', 'spinLog', 'appSetting', 'pointLog', 'notification', 'refreshToken', 'deviceToken', 'passwordResetToken', 'adImpression', 'rewardSession', 'dailyUsage', 'campaign', 'task', 'adminLog', 'pointBatch', 'purchase', 'paymentEvent', 'vipSubscription', 'vipRewardClaim', 'emailLog', 'referralAdjustment', 'referralMilestoneAward', 'appRelease', 'offer'];
 
 const ms = (v) => (v instanceof Date ? v.getTime() : v);
 const cmp = (a, b) => {
@@ -118,6 +143,8 @@ function createFakePrisma() {
     for (const [k, v] of Object.entries(data || {})) {
       if (v === undefined) continue;
       if (v && typeof v === 'object' && !(v instanceof Date) && typeof v !== 'bigint' && 'increment' in v) row[k] = (typeof row[k] === 'bigint' ? row[k] + BigInt(v.increment) : (row[k] || 0) + v.increment);
+      else if (v && typeof v === 'object' && !(v instanceof Date) && typeof v !== 'bigint' && 'decrement' in v) row[k] = (typeof row[k] === 'bigint' ? row[k] - BigInt(v.decrement) : (row[k] || 0) - v.decrement);
+      else if (v && typeof v === 'object' && !(v instanceof Date) && typeof v !== 'bigint' && 'set' in v) row[k] = v.set;
       else row[k] = v;
     }
   }

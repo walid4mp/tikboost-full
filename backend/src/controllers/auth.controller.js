@@ -16,14 +16,36 @@ const { notify } = require('../services/notifications.service');
 const { getSettings } = require('../services/appSettings.service');
 const accounts = require('../services/accounts.service');
 const mailer = require('../services/mailer.service');
+const { cleanEmailInput, addressProblem, findUserByEmail, hashEmail } = require('../utils/emailAddress');
 const {
   setAuthCookies,
   clearAuthCookies,
   readRefreshToken,
 } = require('../utils/authCookies');
 
+/**
+ * E-mail input: the raw value is kept on req.emailRaw (to find accounts created before v1.6), then invisible
+ * direction marks are removed and Arabic/Persian digits become ASCII before validation + normalisation.
+ * New accounts must use a plain ASCII address: providers (Brevo…) reject anything else, so the user would
+ * never receive the verification or reset code.
+ */
+function emailField({ requireAscii = false } = {}) {
+  let chain = body('email')
+    .customSanitizer((v, { req }) => { req.emailRaw = v; return cleanEmailInput(v); })
+    .isEmail().withMessage('اكتب بريداً إلكترونياً صحيحاً.');
+  if (requireAscii) {
+    chain = chain.custom((v) => {
+      const problem = addressProblem(v);
+      if (problem === 'NON_ASCII') throw new Error('اكتب البريد الإلكتروني بحروف وأرقام إنجليزية فقط (مثال: name@gmail.com).');
+      if (problem) throw new Error('اكتب بريداً إلكترونياً صحيحاً (مثال: name@gmail.com).');
+      return true;
+    });
+  }
+  return chain.normalizeEmail();
+}
+
 const validateSignup = [
-  body('email').isEmail().normalizeEmail().withMessage('Invalid email'),
+  emailField({ requireAscii: true }),
   body('password')
     .isLength({ min: 8, max: 64 })
     .withMessage('Password must be 8-64 chars'),
@@ -41,7 +63,7 @@ const validateSignup = [
 ];
 
 const validateLogin = [
-  body('email').isEmail().normalizeEmail().withMessage('Invalid email'),
+  emailField(),
   body('password')
     .isString()
     .isLength({ min: 1, max: 128 })
@@ -49,7 +71,7 @@ const validateLogin = [
 ];
 
 const validateGoogleLogin = [
-  body('email').isEmail().normalizeEmail().withMessage('Invalid email'),
+  emailField(),
   body('name')
     .optional({ values: 'falsy' })
     .isString()
@@ -65,13 +87,13 @@ const validateGoogleLogin = [
 ];
 
 const validateVerifyEmail = [
-  body('email').isEmail().normalizeEmail().withMessage('Invalid email'),
+  emailField(),
   body('code').isString().trim().isLength({ min: 6, max: 6 }).isNumeric().withMessage('Invalid code'),
   body('deviceId').isString().trim().isLength({ min: 32, max: 255 }).withMessage('deviceId required'),
 ];
 
 const validateResendVerification = [
-  body('email').isEmail().normalizeEmail().withMessage('Invalid email'),
+  emailField(),
 ];
 
 const validateRefresh = [
@@ -88,11 +110,11 @@ const validateRefresh = [
 ];
 
 const validateForgotPassword = [
-  body('email').isEmail().normalizeEmail().withMessage('Invalid email'),
+  emailField(),
 ];
 
 const validateResetPassword = [
-  body('email').isEmail().normalizeEmail().withMessage('Invalid email'),
+  emailField(),
   body('code')
     .isString()
     .isLength({ min: 6, max: 6 })
@@ -143,6 +165,7 @@ const signup = asyncHandler(async (req, res) => {
 const verifyEmail = asyncHandler(async (req, res) => {
   const out = await accounts.verifyEmail({
     email: req.body.email,
+    emailRaw: req.emailRaw,
     code: req.body.code,
     deviceId: req.body.deviceId,
     ip: truthyIp(req),
@@ -159,7 +182,7 @@ const verifyEmail = asyncHandler(async (req, res) => {
 });
 
 const resendVerification = asyncHandler(async (req, res) => {
-  const info = await accounts.resendVerification({ email: req.body.email, ip: truthyIp(req) });
+  const info = await accounts.resendVerification({ email: req.body.email, emailRaw: req.emailRaw, ip: truthyIp(req) });
   res.json({ success: true, ...info });
 });
 
@@ -186,7 +209,7 @@ const login = asyncHandler(async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const { password, deviceId } = req.body;
 
-  const user = await prisma.user.findUnique({ where: { email } });
+  const user = await findUserByEmail(prisma, email, req.emailRaw);
   if (!user) {
     throw new AppError('Invalid credentials', 401, 'INVALID_CRED');
   }
@@ -402,24 +425,40 @@ function decryptResetOtp(payload) {
 
 const genericResetMessage = 'إذا كان البريد مسجلاً لدينا فقد أرسلنا رمز الاستعادة إلى بريدك الإلكتروني.';
 
+// Per-address cool-down applied to EVERY address (known or not): the answer never reveals whether an account
+// exists. In-memory (one Render instance); the IP limiter on the route is the second layer.
+const RESET_COOLDOWN_MS = 60 * 1000;
+const resetCooldown = new Map();
+function resetCooldownLeft(key, now = Date.now()) {
+  for (const [k, until] of resetCooldown) if (until <= now) resetCooldown.delete(k);
+  const until = resetCooldown.get(key);
+  return until && until > now ? Math.ceil((until - now) / 1000) : 0;
+}
+function resetTtlMinutes() {
+  // Spec: a reset code lives 10–15 minutes.
+  return Math.max(10, Math.min(Number(env.PASSWORD_RESET_TTL_MIN) || 10, 15));
+}
+
 const forgotPassword = asyncHandler(async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const ip = truthyIp(req) || req.ip || '';
   const now = new Date();
 
-  // Generic response prevents email enumeration.
-  const user = await prisma.user.findUnique({ where: { email } });
-  if (!user || user.deletedAt) return res.json({ success: true, message: genericResetMessage });
+  const key = hashEmail(email);
+  const wait = resetCooldownLeft(key);
+  if (wait > 0) {
+    throw new AppError(`انتظر ${wait} ثانية قبل طلب رمز جديد.`, 429, 'RESET_COOLDOWN').withData({ retryAfterSeconds: wait });
+  }
+  resetCooldown.set(key, Date.now() + RESET_COOLDOWN_MS);
 
-  // One request per 60 seconds for the same email OR IP.
-  const recent = await prisma.passwordResetToken.findFirst({
-    where: {
-      createdAt: { gt: new Date(Date.now() - 60 * 1000) },
-      OR: [{ userId: user.id }, ...(ip ? [{ requestIp: ip }] : [])],
-    },
-    orderBy: { createdAt: 'desc' },
-  });
-  if (recent) return res.json({ success: true, message: genericResetMessage });
+  // Never pretend a code was sent when the e-mail service cannot send anything (same answer for everybody).
+  if (typeof mailer.providerStatus === 'function' && !mailer.providerStatus().ready) {
+    resetCooldown.delete(key);
+    throw new AppError('خدمة البريد غير متاحة حالياً. حاول بعد قليل أو تواصل مع الدعم.', 503, 'EMAIL_UNAVAILABLE');
+  }
+
+  const user = await findUserByEmail(prisma, email, req.emailRaw);
+  if (!user || user.deletedAt) return res.json({ success: true, message: genericResetMessage, expiresInMinutes: resetTtlMinutes() });
 
   // A new request invalidates every previous pending request for this user.
   await prisma.passwordResetToken.updateMany({
@@ -429,12 +468,14 @@ const forgotPassword = asyncHandler(async (req, res) => {
 
   const rawCode = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
   const tokenHash = hashResetOtp(user.id, rawCode);
-  const ttlMin = Math.max(1, Math.min(env.PASSWORD_RESET_TTL_MIN || 10, 60));
+  const ttlMin = resetTtlMinutes();
 
   const created = await prisma.passwordResetToken.create({
     data: {
       userId: user.id,
       tokenHash,
+      // encrypted copy: lets an admin WITH the "password_reset_reveal" permission help a user whose mailbox is
+      // unreachable (every reveal is audited). Never returned by list endpoints.
       encryptedCode: encryptResetOtp(rawCode),
       expiresAt: new Date(Date.now() + ttlMin * 60 * 1000),
       attempts: 0,
@@ -443,73 +484,72 @@ const forgotPassword = asyncHandler(async (req, res) => {
     },
   });
 
-  // The code is e-mailed automatically (Brevo). The generic answer below never reveals whether the account exists.
-  // The encrypted copy stays in the DB only as an admin fallback if the provider is down.
   try {
-    await mailer.sendPasswordResetCode(user.email, rawCode, ttlMin);
+    await mailer.sendPasswordResetCode(user.email, rawCode, ttlMin, { userId: user.id, refType: 'PasswordResetToken', refId: created.id });
   } catch (err) {
-    console.error(`[auth] password reset e-mail failed: ${err.code || ''} ${err.message}`);
-    await prisma.passwordResetToken.update({ where: { id: created.id }, data: { requestIp: ip || null } }).catch(() => {});
+    const reason = err.emailErrorCode || err.code || 'SEND_FAILED';
+    console.error(`[auth] password reset e-mail failed: ${reason}`); // no address, no code
+    resetCooldown.delete(key); // the user may retry at once
+    if (reason === 'INVALID_RECIPIENT') {
+      throw new AppError('تعذّر إرسال الرمز لأن البريد المسجّل في الحساب غير صالح للاستلام. تواصل مع الدعم لتصحيحه.', 422, 'EMAIL_UNDELIVERABLE');
+    }
+    throw new AppError('تعذّر إرسال رمز الاستعادة الآن بسبب خدمة البريد. حاول بعد قليل.', 503, 'EMAIL_SEND_FAILED');
   }
 
-  res.json({
-    success: true,
-    message: genericResetMessage,
-  });
+  res.json({ success: true, message: genericResetMessage, expiresInMinutes: ttlMin });
 });
+
+const RESET_MAX_ATTEMPTS = 5;
 
 const resetPassword = asyncHandler(async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const rawCode = String(req.body.code || req.body.token || '').trim();
   const { newPassword } = req.body;
+  const invalid = () => new AppError('رمز إعادة التعيين غير صالح أو منتهي الصلاحية', 400, 'RESET_TOKEN_INVALID');
 
-  const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) throw new AppError('رمز إعادة التعيين غير صالح أو منتهي الصلاحية', 400, 'RESET_TOKEN_INVALID');
+  const user = await findUserByEmail(prisma, email, req.emailRaw);
+  if (!user || user.deletedAt) throw invalid();
 
   const record = await prisma.passwordResetToken.findFirst({
-    where: {
-      userId: user.id,
-      status: 'PENDING',
-      expiresAt: { gt: new Date() },
-    },
+    where: { userId: user.id, status: 'PENDING', expiresAt: { gt: new Date() } },
     orderBy: { createdAt: 'desc' },
   });
+  if (!record) throw invalid();
 
-  if (!record) {
-    throw new AppError('رمز إعادة التعيين غير صالح أو منتهي الصلاحية', 400, 'RESET_TOKEN_INVALID');
+  // Reserve one attempt atomically BEFORE comparing: concurrent guesses can never exceed the limit.
+  const reserved = await prisma.passwordResetToken.updateMany({
+    where: { id: record.id, status: 'PENDING', attempts: { lt: RESET_MAX_ATTEMPTS } },
+    data: { attempts: { increment: 1 } },
+  });
+  if (reserved.count !== 1) {
+    await prisma.passwordResetToken.updateMany({ where: { id: record.id, status: 'PENDING' }, data: { status: 'LOCKED' } }).catch(() => {});
+    throw new AppError(`تم قفل طلب الاستعادة بعد ${RESET_MAX_ATTEMPTS} محاولات. اطلب رمزاً جديداً.`, 429, 'RESET_LOCKED');
   }
+  const attempts = record.attempts + 1;
 
-  if (record.attempts >= 5) {
-    await prisma.passwordResetToken.update({ where: { id: record.id }, data: { status: 'LOCKED' } }).catch(() => {});
-    throw new AppError('تم قفل طلب الاستعادة بعد 5 محاولات.', 429, 'RESET_LOCKED');
-  }
-
-  const tokenHash = hashResetOtp(user.id, rawCode);
-  if (tokenHash !== record.tokenHash) {
-    const attempts = record.attempts + 1;
-    await prisma.passwordResetToken.update({
-      where: { id: record.id },
-      data: { attempts, status: attempts >= 5 ? 'LOCKED' : 'PENDING' },
-    });
-    throw new AppError(
-      attempts >= 5 ? 'تم قفل طلب الاستعادة بعد 5 محاولات.' : 'رمز إعادة التعيين غير صحيح.',
-      400,
-      attempts >= 5 ? 'RESET_LOCKED' : 'RESET_CODE_INVALID',
-    );
+  if (!/^\d{6}$/.test(rawCode) || hashResetOtp(user.id, rawCode) !== record.tokenHash) {
+    if (attempts >= RESET_MAX_ATTEMPTS) {
+      await prisma.passwordResetToken.updateMany({ where: { id: record.id, status: 'PENDING' }, data: { status: 'LOCKED' } });
+      throw new AppError(`تم قفل طلب الاستعادة بعد ${RESET_MAX_ATTEMPTS} محاولات. اطلب رمزاً جديداً.`, 429, 'RESET_LOCKED');
+    }
+    throw new AppError(`رمز إعادة التعيين غير صحيح. المحاولات المتبقية: ${RESET_MAX_ATTEMPTS - attempts}.`, 400, 'RESET_CODE_INVALID')
+      .withData({ attemptsLeft: RESET_MAX_ATTEMPTS - attempts });
   }
 
   const hash = await bcrypt.hash(newPassword, env.BCRYPT_ROUNDS);
 
-  await prisma.$transaction([
-    prisma.user.update({ where: { id: record.userId }, data: { password: hash, authProvider: 'PASSWORD', sessionVersion: { increment: 1 } } }),
-    prisma.passwordResetToken.update({
-      where: { id: record.id },
+  await prisma.$transaction(async (tx) => {
+    // single use: only ONE request can move this code from PENDING to USED
+    const used = await tx.passwordResetToken.updateMany({
+      where: { id: record.id, status: 'PENDING', expiresAt: { gt: new Date() } },
       data: { usedAt: new Date(), status: 'USED' },
-    }),
-    prisma.refreshToken.updateMany({ where: { userId: record.userId }, data: { revoked: true } }),
-  ]);
+    });
+    if (used.count !== 1) throw invalid();
+    await tx.user.update({ where: { id: record.userId }, data: { password: hash, authProvider: 'PASSWORD', sessionVersion: { increment: 1 } } });
+    await tx.refreshToken.updateMany({ where: { userId: record.userId }, data: { revoked: true } });
+  });
 
-  res.json({ success: true, message: 'تم تغيير كلمة المرور بنجاح، يمكنك تسجيل الدخول الآن.' });
+  res.json({ success: true, message: 'تم تغيير كلمة المرور بنجاح، وتم تسجيل الخروج من جميع الأجهزة. يمكنك تسجيل الدخول الآن.' });
 });
 
 const logout = asyncHandler(async (req, res) => {
@@ -542,9 +582,15 @@ const me = asyncHandler(async (req, res) => {
     },
   });
 
+  // v1.6: VIP state (badge, plan, rewards) and referral numbers decided by the server
+  const vipService = require('../services/vip.service');
+  const referralAdmin = require('../services/referralAdmin.service');
+  const [vip, referrals] = await Promise.all([vipService.statusFor(user), referralAdmin.statsFor(prisma, user)]);
+  const out = sanitize(user);
+  delete out.adminPermissions;
   res.json({
     success: true,
-    user: sanitize(user),
+    user: { ...out, vip, referralStats: { invited: referrals.invitedCount, successful: referrals.successfulCount, pending: referrals.pendingCount } },
   });
 });
 

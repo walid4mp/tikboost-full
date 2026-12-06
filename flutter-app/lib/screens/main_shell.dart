@@ -43,10 +43,7 @@ class MainShell extends ConsumerWidget {
     final idx = _currentIndex(context);
     final user = ref.watch(authProvider).state.user;
     ref.watch(clientConfigProvider);
-    final isStaff = user != null && ['ADMIN', 'SUPER_ADMIN', 'MODERATOR', 'FINANCE'].contains(user.role);
-    if (AppConfig.maintenance['enabled'] == true && !isStaff) {
-      return const _MaintenanceView();
-    }
+    // v1.6: maintenance is decided by the server and shown by AppGate (lib/widgets/app_gate.dart)
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -130,26 +127,3 @@ class _AnnouncementBarState extends State<_AnnouncementBar> {
   }
 }
 
-class _MaintenanceView extends StatelessWidget {
-  const _MaintenanceView();
-
-  @override
-  Widget build(BuildContext context) {
-    var msg = _localized(AppConfig.maintenance, 'message');
-    if (msg.isEmpty) msg = 'التطبيق قيد الصيانة حالياً، سنعود قريباً.';
-    return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.build_circle_rounded, size: 84, color: AppColors.warning),
-            const SizedBox(height: 18),
-            Text('صيانة', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 10),
-            Text(msg, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.textMuted, height: 1.6)),
-          ]),
-        ),
-      ),
-    );
-  }
-}

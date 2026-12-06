@@ -14,6 +14,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/admin.css" />
   <link rel="stylesheet" href="css/wheels.css" />
+  <link rel="stylesheet" href="css/v16.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
 </head>
@@ -51,22 +52,30 @@
       <button data-page="health"    class="nav-btn"><i>🩺</i> صحة النظام</button>
       <div class="nav-group">المجتمع</div>
       <button data-page="users"     class="nav-btn"><i>👥</i> المستخدمون</button>
+      <button data-page="points"    class="nav-btn"><i>🪙</i> إدارة النقاط</button>
+      <button data-page="referralsAdmin" class="nav-btn"><i>🤝</i> إدارة الإحالات</button>
       <button data-page="campaigns" class="nav-btn"><i>🚀</i> الحملات</button>
       <button data-page="reports"   class="nav-btn"><i>🚩</i> البلاغات</button>
       <div class="nav-group">المال والمبيعات</div>
-      <button data-page="purchases" class="nav-btn"><i>💳</i> المدفوعات</button>
+      <button data-page="paymentsV16" class="nav-btn"><i>🧾</i> المعاملات والمدفوعات</button>
+      <button data-page="purchases" class="nav-btn"><i>💳</i> طلبات الدفع اليدوي</button>
       <button data-page="paymentSettings" class="nav-btn"><i>🏦</i> طرق الدفع</button>
       <button data-page="packages"  class="nav-btn"><i>📦</i> الباقات</button>
       <button data-page="offers"    class="nav-btn"><i>🎁</i> العروض</button>
-      <button data-page="vip" class="nav-btn"><i>👑</i> VIP PRO</button>
+      <button data-page="vipAdmin" class="nav-btn"><i>👑</i> إدارة VIP</button>
+      <button data-page="vip" class="nav-btn"><i>📝</i> طلبات VIP</button>
       <div class="nav-group">التسويق والتفاعل</div>
       <button data-page="wheels" class="nav-btn"><i>🎡</i> إدارة العجلات والمسابقات</button>
       <button data-page="notify"    class="nav-btn"><i>🔔</i> مركز الإشعارات</button>
       <button data-page="rewards"   class="nav-btn"><i>🎯</i> الإعلانات والمكافآت</button>
       <button data-page="adAnalytics" class="nav-btn"><i>📺</i> إحصائيات الإعلانات</button>
       <div class="nav-group">الإدارة</div>
+      <button data-page="maintenance" class="nav-btn"><i>🛠️</i> الصيانة والتحديثات</button>
+      <button data-page="emailCenter" class="nav-btn"><i>✉️</i> البريد الإلكتروني</button>
+      <button data-page="legalLinks" class="nav-btn"><i>🔗</i> الخصوصية والشروط</button>
       <button data-page="commands"  class="nav-btn"><i>⚡</i> مركز الأوامر</button>
       <button data-page="logs"      class="nav-btn"><i>📜</i> سجلات الإدارة</button>
+      <button data-page="audit"     class="nav-btn"><i>🧾</i> سجل التدقيق</button>
       <button data-page="admins" class="nav-btn"><i>🛡️</i> إدارة المدراء</button>
       <button data-page="passwordResets" class="nav-btn"><i>🔐</i> استعادة كلمات المرور</button>
     </nav>
@@ -632,14 +641,24 @@
           <div><label>الدور</label><select id="adminRole"><option>ADMIN</option><option>MODERATOR</option><option>FINANCE</option></select></div>
         </div>
         <label>الصلاحيات</label>
-        <select id="adminPermissions" multiple size="9" style="width:100%">
-          <option value="dashboard">الإحصائيات</option><option value="users">المستخدمون</option><option value="campaigns">الحملات</option><option value="purchases">المدفوعات</option><option value="reports">البلاغات</option><option value="notifications">الإشعارات</option><option value="logs">السجلات</option><option value="ads">الإعلانات</option><option value="packages">الباقات</option><option value="offers">العروض</option><option value="rewards">المكافآت</option><option value="analytics">إحصائيات الإعلانات</option><option value="settings">الإعدادات</option><option value="wheels">العجلات والمسابقات</option><option value="*">كل الصلاحيات</option>
+        <p class="muted" style="margin:4px 0">بدون اختيار = صلاحيات الدور الافتراضية (أقل صلاحية). الصلاحيات المعلّمة بـ ⚠️ لا تُمنح افتراضياً أبداً.</p>
+        <select id="adminPermissions" multiple size="12" style="width:100%">
+          <option value="dashboard">الإحصائيات</option><option value="users">المستخدمون</option><option value="campaigns">الحملات</option><option value="purchases">المدفوعات</option><option value="reports">البلاغات</option><option value="notifications">الإشعارات</option><option value="logs">السجلات</option><option value="ads">الإعلانات</option><option value="packages">الباقات</option><option value="offers">العروض</option><option value="rewards">المكافآت</option><option value="analytics">إحصائيات الإعلانات</option><option value="settings">الإعدادات</option><option value="wheels">العجلات والمسابقات</option><option value="points">إدارة النقاط</option><option value="points_bulk">⚠️ المنح الجماعي</option><option value="referrals">إدارة الإحالات</option><option value="referrals_reset">⚠️ إعادة تعيين الإحالات</option><option value="vip">إدارة VIP</option><option value="payments">المدفوعات والمعاملات</option><option value="maintenance">الصيانة والتحديثات</option><option value="email">البريد وسجله</option><option value="password_reset_reveal">⚠️ كشف رمز الاستعادة الاحتياطي</option><option value="audit">سجل التدقيق</option><option value="*">كل الصلاحيات</option>
         </select>
         <button id="adminCreate" class="primary">إنشاء المدير</button>
       </div>
       <div class="card table-wrap" style="margin-top:16px"><table id="adminsTable"><thead><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th>الحالة</th><th>الصلاحيات</th><th>آخر دخول</th><th>إجراءات</th></tr></thead><tbody></tbody></table></div>
     </section>
     <section class="page hidden" data-page="wheels" id="wheelsRoot"></section>
+    <!-- TIKBOZ v1.6 sections (rendered by js/v16.js) -->
+    <section class="page hidden" data-page="maintenance"></section>
+    <section class="page hidden" data-page="points"></section>
+    <section class="page hidden" data-page="referralsAdmin"></section>
+    <section class="page hidden" data-page="vipAdmin"></section>
+    <section class="page hidden" data-page="paymentsV16"></section>
+    <section class="page hidden" data-page="emailCenter"></section>
+    <section class="page hidden" data-page="legalLinks"></section>
+    <section class="page hidden" data-page="audit"></section>
     <section class="page hidden" data-page="passwordResets">
       <div class="card">
         <div class="toolbar">
@@ -652,7 +671,7 @@
       </div>
       <div class="card table-wrap" style="margin-top:16px">
         <table id="passwordResetsTable">
-          <thead><tr><th>المستخدم</th><th>الحالة</th><th>المحاولات</th><th>الإنشاء</th><th>الانتهاء</th><th>الرمز</th><th>إجراءات</th></tr></thead>
+          <thead><tr><th>المستخدم</th><th>إرسال البريد</th><th>المحاولات</th><th>الإنشاء</th><th>الانتهاء</th><th>الرمز الاحتياطي</th><th>إجراءات</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -700,5 +719,6 @@
 
   <script src="js/admin.js"></script>
   <script src="js/wheels.js"></script>
+  <script src="js/v16.js"></script>
 </body>
 </html>
