@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'translations.dart';
 import 'translations_extra.dart';
 import 'translations_v16.dart';
+import 'translations_v17.dart';
 
 /// Lightweight runtime localization (Arabic / English / Français).
 ///
@@ -70,7 +71,7 @@ String tr(String ar) {
   final lang = I18n.instance.lang;
   if (lang == 'ar' || ar.isEmpty) return ar;
   final idx = lang == 'en' ? 0 : 1;
-  final hit = kTr[ar] ?? kTrExtra[ar] ?? kTrV16[ar];
+  final hit = kTr[ar] ?? kTrExtra[ar] ?? kTrV16[ar] ?? kTrV17[ar];
   if (hit != null) {
     final v = hit[idx];
     return v.isEmpty ? ar : v;
@@ -89,7 +90,7 @@ String tr(String ar) {
 }
 
 /// Generated rules + the ones added in v1.5.0 (built once, `tr()` runs on every Text build).
-final List<TrRule> _allRules = <TrRule>[...kTrRules, ...kTrRulesExtra, ...kTrRulesV16];
+final List<TrRule> _allRules = <TrRule>[...kTrRules, ...kTrRulesExtra, ...kTrRulesV16, ...kTrRulesV17];
 
 String _unit(String s, String lang) =>
     s.contains('نقطة') ? s.replaceAll('نقطة', 'points') : s;

@@ -255,6 +255,31 @@ test('referral levels 10 => 3 and 20 => 5: 25 qualified referrals give 8 partici
   assert.equal(rows('wheelSpinCredit').filter((c) => c.source === 'REFERRAL_LEVEL').length, 2);
 });
 
+test('the rules epoch survives a fresh read (cache expiry, restart): the levels continue, they do not start over', async () => {
+  await refPrize({ label: '10', type: 'POINTS', points: 10n, weight: 10000 });
+  await enableReferral({ levels: [{ referrals: 3, spins: 1 }, { referrals: 5, spins: 1 }, { referrals: 10, spins: 3 }, { referrals: 20, spins: 5 }], repeat: true });
+  const saved = (await rw.getConfig()).participation.epoch;
+  const owner = await user();
+  await qualifiedReferrals(owner, 12);
+  let st = await rw.status(owner.id);
+  assert.equal(st.me.spinsAvailable, 5, '3 => 1, 5 => 1, 10 => 3');
+  assert.deepEqual([st.me.referrals.nextLevel.threshold, st.me.referrals.nextLevel.needed, st.me.referrals.nextLevel.have], [20, 10, 2], 'next: the level of 20 (10 more), 2 already there');
+  // what a new process (or the 5-second cache expiry) sees
+  rw._resetCacheForTests();
+  const reread = await rw.getConfig({ fresh: true });
+  assert.equal(reread.participation.epoch, saved, 'the stored epoch is kept on read');
+  await qualifiedReferrals(owner, 3); // 15 referrals: still below the level of 20
+  st = await rw.status(owner.id);
+  assert.equal(st.me.spinsAvailable, 5, 'no level restarted from 3 after the re-read');
+  assert.deepEqual([st.me.referrals.nextLevel.threshold, st.me.referrals.nextLevel.missing], [20, 5], 'still the level of 20, 5 missing');
+  assert.equal(rows('wheelSpinCredit').filter((c) => c.userId === owner.id).every((c) => c.epoch === saved), true);
+  // a client cannot move the epoch: an unchanged rule set keeps it, a changed one starts the next
+  const same = await rw.saveConfig({ ...reread, participation: { ...reread.participation, epoch: 999 } });
+  assert.equal(same.after.participation.epoch, saved);
+  const changed = await rw.saveConfig({ ...reread, participation: { ...reread.participation, levels: [{ referrals: 4, spins: 1 }], epoch: 1 } });
+  assert.equal(changed.after.participation.epoch, saved + 1);
+});
+
 test('new referrals only: after the rule change, older referrals do not count', async () => {
   await refPrize({ label: '5', type: 'POINTS', points: 5n, weight: 10000 });
   const owner = await user();

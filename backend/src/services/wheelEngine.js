@@ -277,9 +277,11 @@ function normalizeReferralConfig(input, previous = {}) {
         partSrc = { ...(previous.participation || {}), levels: [{ referrals: input.requiredInvites, spins: 1 }] };
       }
       const part = normalizeParticipation(partSrc, src.requiredInvites);
-      // the epoch is server-owned: a new one starts whenever the rules change (old conversions stay in history)
+      // The epoch is server-owned: a new one starts whenever the rules change (old conversions stay in history).
+      // On SAVE `previous` is the stored config, so an epoch sent by a client is ignored. On LOAD (`previous` = {}) the
+      // stored epoch is kept as it is — recomputing it there would silently restart the levels of every user.
       const prevPart = previous.participation;
-      part.epoch = prevPart ? (participationChanged(prevPart, part) ? (prevPart.epoch || 1) + 1 : (prevPart.epoch || 1)) : 1;
+      part.epoch = prevPart ? (participationChanged(prevPart, part) ? (prevPart.epoch || 1) + 1 : (prevPart.epoch || 1)) : (part.epoch || 1);
       return part;
     })(),
     rankPrizes: (Array.isArray(src.rankPrizes) ? src.rankPrizes : []).slice(0, 100).map((r) => ({

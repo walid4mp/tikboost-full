@@ -44,10 +44,17 @@ class AppConfig {
   static String termsUrl = 'https://whsto.com/tikboz/terms/';
   static const String officialSiteUrl = 'https://whsto.com';
 
-  /// Version of THIS build. Keep equal to `version:` in pubspec.yaml (1.6.0+13): the server compares the
+  /// Version of THIS build. Keep equal to `version:` in pubspec.yaml (1.7.0+14): the server compares the
   /// build number to decide an optional or a forced update (GET /app/state?build=).
-  static const String appVersion = '1.6.0';
-  static const int appBuild = 13;
+  static const String appVersion = '1.7.0';
+  static const int appBuild = 14;
+
+  /// Where this build is distributed (set at build time): `play` = the Google Play build (AAB), digital goods
+  /// are sold ONLY with Google Play Billing and no other payment method is shown (Play payments policy);
+  /// `direct` = the APK of the official website, where the other lawful payment methods may be offered.
+  /// Sent to the server in X-TIKBOZ-Channel, which refuses manual purchases from the Play build.
+  static const String distributionChannel = String.fromEnvironment('DISTRIBUTION_CHANNEL', defaultValue: 'play');
+  static bool get isPlayBuild => distributionChannel != 'direct';
 
   /// v1.6 server-driven sections (no value is fixed in the app).
   static Map<String, dynamic> updates = <String, dynamic>{};

@@ -364,8 +364,10 @@ const winnersExport = asyncHandler(async (req, res) => {
 /* ------------------------------------------------------------------ individual control */
 
 const userSummary = asyncHandler(async (req, res) => {
-  const u = await prisma.user.findUnique({ where: { id: req.params.id }, select: { id: true, name: true, email: true, points: true, vipProUntil: true, vipPlanKey: true, deletedAt: true } });
-  if (!u) throw new AppError('المستخدم غير موجود', 404);
+  // the admin may type the user id or the e-mail (stored in lower case)
+  const key = String(req.params.id || '').trim();
+  const u = await prisma.user.findFirst({ where: key.includes('@') ? { email: key.toLowerCase() } : { id: key }, select: { id: true, name: true, email: true, points: true, vipProUntil: true, vipPlanKey: true, deletedAt: true } });
+  if (!u) throw new AppError('المستخدم غير موجود', 404, 'USER_NOT_FOUND');
   const now = new Date();
   const cfg = await rw.getConfig();
   const sync = await prisma.$transaction(async (tx) => { await rw.lockUser(tx, u.id); return rw.syncReferralCredits(tx, u.id, cfg, now); });

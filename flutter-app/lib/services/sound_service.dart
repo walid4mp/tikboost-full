@@ -15,8 +15,9 @@ class SoundService {
   static const _kSound = 'sound_enabled';
   static const _kHaptics = 'haptics_enabled';
 
-  final List<AudioPlayer> _ui = List.generate(3, (_) => AudioPlayer());
-  final List<AudioPlayer> _ticks = List.generate(6, (_) => AudioPlayer());
+  // Created on first use (not when the service is first touched), so reading [enabled] never starts audio.
+  late final List<AudioPlayer> _ui = List.generate(3, (_) => AudioPlayer());
+  late final List<AudioPlayer> _ticks = List.generate(6, (_) => AudioPlayer());
   bool enabled = true;
   bool hapticsEnabled = true;
   bool _ready = false;
