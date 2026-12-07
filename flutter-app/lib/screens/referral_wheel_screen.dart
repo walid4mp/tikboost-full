@@ -242,7 +242,7 @@ class _ReferralWheelScreenState extends ConsumerState<ReferralWheelScreen> {
                   setState(() => loading = true);
                   load();
                 })
-              : Stack(children: [
+              : Stack(fit: StackFit.expand, children: [
                   RefreshIndicator(onRefresh: load, child: _content(d)),
                   Align(
                     alignment: Alignment.topCenter,
@@ -267,10 +267,12 @@ class _ReferralWheelScreenState extends ConsumerState<ReferralWheelScreen> {
 
     return LayoutBuilder(builder: (context, box) {
       final size = min(box.maxWidth - 76, 330.0).clamp(200.0, 330.0).toDouble(); // list 32 + card 36 of padding
-      return ListView(
+      // Not a lazy ListView: a lazy list throws the wheel away once it is scrolled ~250 px out of sight,
+      // and a wheel thrown away while it turns never lands on the server's prize.
+      return SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-        children: [
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // ---- state + schedule
           Container(
             padding: const EdgeInsets.all(18),
@@ -424,7 +426,7 @@ class _ReferralWheelScreenState extends ConsumerState<ReferralWheelScreen> {
           ),
           const SizedBox(height: 16),
           LeaderboardView(board: _m(d['leaderboard'])),
-        ],
+        ]),
       );
     });
   }

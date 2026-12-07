@@ -251,15 +251,17 @@ class _LuckyWheelScreenState extends ConsumerState<LuckyWheelScreen> {
       ),
       body: loading
           ? const Center(child: CircularProgressIndicator())
-          : Stack(children: [
+          : Stack(fit: StackFit.expand, children: [
               RefreshIndicator(
                 onRefresh: load,
                 child: LayoutBuilder(builder: (context, box) {
                   final size = min(box.maxWidth - 64, 340.0).clamp(220.0, 340.0).toDouble();
-                  return ListView(
+                  // Not a lazy ListView: a lazy list throws the wheel away once it is scrolled ~250 px out of
+                  // sight, and a wheel thrown away while it turns never lands on the server's prize.
+                  return SingleChildScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-                    children: [
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Container(
                         padding: const EdgeInsets.fromLTRB(14, 18, 14, 16),
                         decoration: BoxDecoration(
@@ -333,7 +335,7 @@ class _LuckyWheelScreenState extends ConsumerState<LuckyWheelScreen> {
                           Expanded(child: Text('الخادم وحده يختار النتيجة ويسلّم الجائزة؛ العجلة تعرض ما قرّره فقط. جوائز VIP تفعّل اشتراكاً حقيقياً بمزاياه.', style: TextStyle(color: Colors.white70, height: 1.4))),
                         ]),
                       ),
-                    ],
+                    ]),
                   );
                 }),
               ),

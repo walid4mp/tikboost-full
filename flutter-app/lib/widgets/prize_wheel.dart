@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show TickerCanceled, TickerFuture;
 
 import '../i18n/i18n.dart' show tr;
 import '../services/sound_service.dart';
@@ -183,10 +184,21 @@ class PrizeWheelState extends State<PrizeWheel> with TickerProviderStateMixin {
     _settleTo = wheelLandingAngle(from: from, index: index.clamp(0, count - 1), count: count, jitter: jitter);
     _phase = _Phase.settle;
     _settle.duration = const Duration(milliseconds: 4300);
-    await _settle.forward(from: 0);
+    if (!await _played(_settle.forward(from: 0))) return;
     _base = _settleTo;
     _phase = _Phase.idle;
     if (mounted) setState(() {});
+  }
+
+  /// Waits for an animation; false when it was cut short (the wheel left the screen, or a newer
+  /// landing took over). A plain `await` would never return then, and the screen would stay "spinning".
+  Future<bool> _played(TickerFuture run) async {
+    try {
+      await run.orCancel;
+      return true;
+    } on TickerCanceled {
+      return false;
+    }
   }
 
   /// Stops gently without a result (the request failed or the result is not on this wheel).
@@ -197,7 +209,7 @@ class PrizeWheelState extends State<PrizeWheel> with TickerProviderStateMixin {
     _settleTo = from + 2 * pi * .8;
     _phase = _Phase.settle;
     _settle.duration = const Duration(milliseconds: 1100);
-    await _settle.forward(from: 0);
+    if (!await _played(_settle.forward(from: 0))) return;
     _base = _settleTo;
     _phase = _Phase.idle;
     _settle.duration = const Duration(milliseconds: 4300);
