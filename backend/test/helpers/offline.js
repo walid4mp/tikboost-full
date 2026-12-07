@@ -59,6 +59,7 @@ install(mailerPath, mail);
 install(notifPath, {
   async notify(userId, title, body) { pushes.push({ userId, title, body }); return {}; },
   async broadcast(title, body) { pushes.push({ userId: '*', title, body }); return {}; },
+  async notifyAdmins(title, body) { pushes.push({ userId: 'admins', title, body }); return {}; },
 });
 
 const lastCode = (kind, to) => { for (let i = outbox.length - 1; i >= 0; i--) if (outbox[i].kind === kind && outbox[i].to === to) return outbox[i].code; return null; };

@@ -196,8 +196,10 @@ class ApiClient {
         connectTimeout: const Duration(seconds: 25),
         receiveTimeout: const Duration(seconds: 35),
         contentType: 'application/json',
-        // X-TIKBOZ-Features: this app shows the e-mail code screen (the server asks older apps to update).
-        headers: const {'Content-Type': 'application/json', 'X-TIKBOZ-Features': 'email-otp'},
+        // X-TIKBOZ-Features: what this app can show (e-mail codes; v1.7 wheel prizes: VIP, discounts, gifts).
+        // The server asks older apps to update before they spin a wheel whose prizes they cannot show.
+        // X-TIKBOZ-Channel: play | direct — the Play build never offers payments other than Google Play.
+        headers: const {'Content-Type': 'application/json', 'X-TIKBOZ-Features': 'email-otp,wheel-v2', 'X-TIKBOZ-Channel': AppConfig.distributionChannel},
         extra: const {'withCredentials': true},
       );
 

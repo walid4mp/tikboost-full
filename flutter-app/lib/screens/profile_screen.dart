@@ -254,6 +254,31 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 Expanded(
                   child: Card(
                     child: ListTile(
+                      key: const Key('profileMyRewards'),
+                      leading: const Icon(Icons.card_giftcard_rounded, color: AppColors.warning),
+                      title: const Text('جوائزي'),
+                      onTap: () { SoundService.instance.playTap(); context.push('/my-rewards'); },
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.groups_rounded, color: AppColors.success),
+                      title: const Text('عجلة الإحالات'),
+                      onTap: () { SoundService.instance.playTap(); context.push('/referral-wheel'); },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Card(
+                    child: ListTile(
                       leading: const Icon(Icons.notifications_none,
                           color: AppColors.red),
                       title: const Text('الإشعارات'),

@@ -4,6 +4,22 @@ const { asyncHandler } = require('../utils/helpers');
 const { getSettings, updateSettings } = require('../services/appSettings.service');
 const { notify, notifyAdmins } = require('../services/notifications.service');
 const vipService = require('../services/vip.service');
+const R = require('../services/wheelRewards.service');
+const { assertManualPaymentAllowed, clientChannel } = require('../utils/clientChannel');
+
+/** Active VIP discounts won on the wheels (+ the Google Play product to use for each plan, when the admin mapped one). */
+async function activeDiscounts(userId, settings) {
+  const now = new Date();
+  const rows = await prisma.wheelReward.findMany({ where: { userId, prizeType: 'VIP_DISCOUNT', status: 'ACTIVE' }, orderBy: { createdAt: 'desc' }, take: 20 });
+  const plans = (settings.vipPro?.plans || []).filter((p) => p.enabled !== false);
+  return rows.filter((r) => R.effectiveStatus(r, now) === 'ACTIVE').map((r) => ({
+    id: r.id, discountPct: r.discountPct, planKey: r.vipPlanKey || null, label: r.label, expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
+    plans: plans.filter((p) => !r.vipPlanKey || p.key === r.vipPlanKey).map((p) => ({
+      key: p.key, priceCents: p.priceCents, discountedPriceCents: R.discountedPrice(p.priceCents, r.discountPct),
+      playProductId: (p.discountProducts && p.discountProducts[String(r.discountPct)]) || null,
+    })),
+  }));
+}
 
 const status = asyncHandler(async (req, res) => {
   const settings = await getSettings();
@@ -14,11 +30,12 @@ const status = asyncHandler(async (req, res) => {
   res.json({
     success: true,
     vip: st,
+    discounts: await activeDiscounts(req.user.id, settings),
     // v1.5 shape kept for older app versions
     vipPro: {
       enabled: st.enabled, active: st.active, until: st.until, priceCents: settings.vipPro?.monthlyPriceCents ?? 1000, currency: settings.vipPro?.currency ?? 'USD',
       bonusPerTask: settings.taskBonus?.points ?? settings.vipPro?.bonusPerTask ?? 0, priorityBoost: settings.vipPro?.priorityBoost !== false, plans,
-      manualPaymentAllowed: !settings.payments?.playBillingOnly,
+      manualPaymentAllowed: !settings.payments?.playBillingOnly && clientChannel(req) !== 'play',
       latestRequest: latest ? { id: latest.id, status: latest.status, planKey: latest.planKey, createdAt: latest.createdAt, expiresAt: latest.expiresAt } : null,
     },
   });
@@ -27,7 +44,7 @@ const status = asyncHandler(async (req, res) => {
 const subscribe = asyncHandler(async (req, res) => {
   const settings = await getSettings();
   if (settings.vipPro?.enabled === false) throw new AppError('VIP PRO غير متاح حالياً', 403);
-  if (settings.payments?.playBillingOnly) throw new AppError('اشترك في VIP من خلال Google Play داخل التطبيق.', 403, 'PLAY_BILLING_ONLY');
+  assertManualPaymentAllowed(req, settings, 'اشترك في VIP من خلال Google Play داخل التطبيق.');
   const planKey = String(req.body?.planKey || '');
   const plan = (settings.vipPro?.plans || []).find(p => p.key === planKey && p.enabled !== false) || {
     key: 'vip_monthly', name: 'VIP PRO', priceCents: Number(settings.vipPro?.monthlyPriceCents ?? 1000), durationDays: 30, bonusPerTask: Number(settings.vipPro?.bonusPerTask ?? 5), enabled: true,
@@ -42,17 +59,30 @@ const subscribe = asyncHandler(async (req, res) => {
     });
     if (duplicate) throw new AppError('رقم المعاملة مستخدم مسبقاً.', 409);
   }
-  const row = await prisma.vipSubscription.create({ data: {
-    userId: req.user.id,
-    priceCents: Number(plan.priceCents),
-    currency: settings.vipPro?.currency || 'USD',
-    method: String(req.body?.method || 'manual_transfer'),
-    reference: transactionId || null,
-    planKey: plan.key,
-    notes: receiptImageData ? JSON.stringify({ receiptImageData }) : null,
-  } });
+  // v1.7: a VIP discount won on a wheel lowers the price; it is reserved with the request and becomes USED on approval
+  const discountRewardId = req.body?.discountRewardId ? String(req.body.discountRewardId) : null;
+  const row = await prisma.$transaction(async (tx) => {
+    let priceCents = Number(plan.priceCents);
+    const notes = receiptImageData ? { receiptImageData } : {};
+    const id = require('crypto').randomUUID();
+    if (discountRewardId) {
+      const reward = await R.reserveDiscountInTx(tx, { userId: req.user.id, rewardId: discountRewardId, planKey: plan.key, subscriptionId: id });
+      notes.discount = { rewardId: reward.id, pct: reward.discountPct, originalPriceCents: priceCents };
+      priceCents = R.discountedPrice(priceCents, reward.discountPct);
+    }
+    return tx.vipSubscription.create({ data: {
+      id,
+      userId: req.user.id,
+      priceCents,
+      currency: settings.vipPro?.currency || 'USD',
+      method: String(req.body?.method || 'manual_transfer'),
+      reference: transactionId || null,
+      planKey: plan.key,
+      notes: Object.keys(notes).length ? JSON.stringify(notes) : null,
+    } });
+  });
   await notifyAdmins('👑 طلب VIP PRO جديد', `طلب ${plan.name} من المستخدم ${req.user.email || req.user.id}.`, 'info', { event: 'VIP_SUBSCRIPTION_CREATED', subscriptionId: row.id, userId: req.user.id, planKey: plan.key });
-  res.status(201).json({ success: true, subscription: { id: row.id, status: row.status, reference: row.reference, createdAt: row.createdAt }, plan, instructions: `أرسل إثبات الدفع للدعم، وسيتم تفعيل ${plan.durationDays} يوماً بعد الموافقة.` });
+  res.status(201).json({ success: true, subscription: { id: row.id, status: row.status, reference: row.reference, priceCents: row.priceCents, createdAt: row.createdAt }, plan, instructions: `أرسل إثبات الدفع للدعم، وسيتم تفعيل ${plan.durationDays} يوماً بعد الموافقة.` });
 });
 
 const listAdmin = asyncHandler(async (_req, res) => {
@@ -85,11 +115,13 @@ const actionAdmin = asyncHandler(async (req, res) => {
     // only a PENDING request can be rejected (an active subscription is cancelled from "VIP subscribers")
     const moved = await prisma.vipSubscription.updateMany({ where: { id: row.id, status: 'PENDING' }, data: { status: 'REJECTED', actorId: req.user.id } });
     if (moved.count !== 1) throw new AppError('هذا الطلب تمت معالجته مسبقاً', 409, 'VIP_ALREADY_PROCESSED');
+    await R.settleDiscountForSubscription(prisma, row.id, false); // a reserved wheel discount becomes usable again
     await prisma.adminLog.create({ data: { actorId: req.user.id, action: 'VIP_REQUEST_REJECT', target: row.userId, details: { subscriptionId: row.id }, ip: req.user.lastIp || '' } });
     await notify(row.userId, 'VIP PRO', 'تم رفض طلب VIP PRO. تواصل مع الدعم إذا كان هناك خطأ.', 'warning');
     return res.json({ success: true, item: await prisma.vipSubscription.findUnique({ where: { id: row.id } }) });
   }
   const out = await vipService.grant({ userId: row.userId, planKey: row.planKey || null, subscriptionId: row.id, kind: 'PAID', actor: req.user });
+  await R.settleDiscountForSubscription(prisma, row.id, true); // the reserved wheel discount (if any) is now used
   const expires = out.user.vipProUntil;
   await notify(row.userId, 'تم تفعيل VIP PRO 👑', `تم تفعيل VIP PRO حتى ${new Date(expires).toISOString().slice(0, 10)}.`, 'success');
   res.json({ success: true, item: out.subscription, expiresAt: expires });

@@ -1,7 +1,7 @@
 name: tikboz
 description: "TIKBOZ by WHSTO - social rewards and engagement platform"
 publish_to: 'none'
-version: 1.6.0+13
+version: 1.7.0+14
 
 environment:
   sdk: ">=3.3.0 <4.0.0"

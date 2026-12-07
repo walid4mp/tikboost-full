@@ -73,6 +73,7 @@ app.use('/api/vip', require('./routes/vip.routes'));
 app.use('/api/contact', require('./routes/contact.routes'));
 app.use('/api/wheel', require('./routes/wheel.routes'));
 app.use('/api/referral-wheel', require('./routes/referralWheel.routes'));
+app.use('/api/my-rewards', require('./routes/myRewards.routes'));
 app.use('/api/rewards', require('./routes/rewards.routes'));
 app.use('/api/admin', require('./routes/admin.routes'));
 app.use('/api/admin-panel', require('./routes/adminPanel.routes'));

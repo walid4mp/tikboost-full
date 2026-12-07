@@ -1,0 +1,22 @@
+name: Wheel state probe (production, read-only)
+
+# Runs ONLY when a qa/wheel-probe-* branch is pushed (or by hand). Reads what the app receives for the two wheels.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["qa/wheel-probe-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Read both wheels as a new user sees them
+        run: node .github/qa/wheel-state-probe.js

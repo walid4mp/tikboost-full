@@ -1,0 +1,196 @@
+name: Production DB backup + restore check
+
+# Run BEFORE any deploy that changes the production database (decision 3 of the project).
+#
+# What it does — and nothing else:
+#   1. counts the rows of every table of the production database (read-only transaction);
+#   2. takes a full logical backup of the application's data (pg_dump, custom format: every table, row,
+#      index, constraint, trigger and function of the selected schemas — `public` holds all of TIKBOZ);
+#   3. restores it into a throw-away PostgreSQL that lives only inside this job and compares the row
+#      counts table by table (the restore must give back what production had);
+#   4. applies the pending Prisma migrations of the chosen branch ON THE RESTORED COPY ONLY and checks
+#      that no row was lost — a dress rehearsal of the deploy on real data;
+#   5. encrypts the backup (AES-256, the passphrase stays in a secret), proves it decrypts to the same
+#      bytes, and uploads only the encrypted file as an artifact (the repository is public: never the
+#      plain dump). Logs show table names and counts only — no data, no connection string.
+# Production is never written to: only SELECT in READ ONLY transactions and pg_dump.
+#
+# Needs two repository secrets (Settings → Secrets and variables → Actions → New repository secret):
+#   PROD_DATABASE_URL  the same value as DATABASE_URL of the Render service. For Supabase use the
+#                      "Session pooler" connection string (port 5432): GitHub runners have no IPv6.
+#   BACKUP_PASSPHRASE  a long random passphrase (20+ characters). Keep a copy OUTSIDE GitHub:
+#                      without it the backup cannot be opened.
+# Start it from the Actions tab ("Run workflow") or by pushing a branch named ops/db-backup-<anything>.
+# Restore guide: DB_BACKUP_RESTORE_AR.md (repository root)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch whose migrations are rehearsed on the restored copy
+        default: dev/tikboz-v1.7
+      schemas:
+        description: Schemas to back up (space separated)
+        default: public
+  push:
+    branches: ["ops/db-backup-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      restore:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restore-only
+          POSTGRES_DB: restored
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      PROD_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      RESTORE_URL: postgresql://postgres:restore-only@localhost:5433/restored
+      SCHEMAS: ${{ inputs.schemas || 'public' }}
+      REHEARSE_REF: ${{ inputs.ref || github.ref_name }}
+    steps:
+      - name: Check the secrets (values are never printed)
+        run: |
+          set -euo pipefail
+          if [ -z "${PROD_DATABASE_URL}" ]; then echo "::error::The PROD_DATABASE_URL secret is missing."; exit 1; fi
+          if [ "${#BACKUP_PASSPHRASE}" -lt 20 ]; then echo "::error::The BACKUP_PASSPHRASE secret is missing or shorter than 20 characters."; exit 1; fi
+          echo "::add-mask::${PROD_DATABASE_URL}"
+          echo "Secrets present. Schemas: ${SCHEMAS}. Migrations rehearsed from: ${REHEARSE_REF}"
+
+      - name: Checkout (migrations to rehearse)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install the PostgreSQL 17 client
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsS -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17 > /dev/null
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Helper scripts
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bk"
+          # counts.sh <url> <out> [ro]: "table count" for every table of $SCHEMAS (in a READ ONLY transaction when ro)
+          cat > "$RUNNER_TEMP/bk/counts.sh" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          url="$1"; out="$2"; ro="${3:-}"
+          list=""; for s in $SCHEMAS; do list="$list,'$s'"; done; list="${list#,}"
+          tables=$(psql "$url" -X -At -v ON_ERROR_STOP=1 -c "SELECT quote_ident(table_schema)||'.'||quote_ident(table_name) FROM information_schema.tables WHERE table_schema IN ($list) AND table_type='BASE TABLE' ORDER BY 1")
+          sql="BEGIN"; [ -n "$ro" ] && sql="BEGIN TRANSACTION READ ONLY"
+          sql="$sql;"
+          for t in $tables; do sql="$sql SELECT '$t', count(*) FROM $t;"; done
+          sql="$sql COMMIT;"
+          psql "$url" -X -At -F ' ' -v ON_ERROR_STOP=1 -c "$sql" | grep -v -E '^(BEGIN|COMMIT)$' | sort > "$out"
+          SH
+          chmod +x "$RUNNER_TEMP/bk/counts.sh"
+          pg_dump --version; psql --version
+
+      - name: 1. Row counts in production (read-only)
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/bk/counts.sh" "$PROD_DATABASE_URL" "$RUNNER_TEMP/bk/prod-before.txt" ro
+          echo "Server: $(psql "$PROD_DATABASE_URL" -X -At -c 'SHOW server_version')"
+          echo "Tables: $(wc -l < "$RUNNER_TEMP/bk/prod-before.txt")"; cat "$RUNNER_TEMP/bk/prod-before.txt"
+
+      - name: 2. Full backup (pg_dump, custom format)
+        run: |
+          set -euo pipefail
+          args=""; for s in $SCHEMAS; do args="$args --schema=$s"; done
+          pg_dump "$PROD_DATABASE_URL" --format=custom --compress=9 --no-owner --no-privileges $args --file "$RUNNER_TEMP/bk/tikboz.dump"
+          "$RUNNER_TEMP/bk/counts.sh" "$PROD_DATABASE_URL" "$RUNNER_TEMP/bk/prod-after.txt" ro
+          ls -l "$RUNNER_TEMP/bk/tikboz.dump"
+          pg_restore --list "$RUNNER_TEMP/bk/tikboz.dump" | grep -c "TABLE DATA" | xargs echo "Tables with data in the dump:"
+
+      - name: 3. Restore into a throw-away database and compare
+        run: |
+          set -euo pipefail
+          pg_restore --dbname "$RESTORE_URL" --clean --if-exists --no-owner --no-privileges --exit-on-error "$RUNNER_TEMP/bk/tikboz.dump"
+          "$RUNNER_TEMP/bk/counts.sh" "$RESTORE_URL" "$RUNNER_TEMP/bk/restored.txt"
+          python3 - "$RUNNER_TEMP/bk" <<'PY'
+          import sys
+          d = sys.argv[1]
+          rd = lambda f: dict(l.rsplit(' ', 1) for l in open(f'{d}/{f}') if l.strip())
+          before, after, got = rd('prod-before.txt'), rd('prod-after.txt'), rd('restored.txt')
+          bad = []
+          for t in sorted(set(before) | set(got)):
+              b, a, g = int(before.get(t, -1)), int(after.get(t, -1)), int(got.get(t, -1))
+              ok = g >= 0 and min(b, a) <= g <= max(b, a)
+              print(f"{'OK ' if ok else 'BAD'} {t}: production {b}{'' if a == b else '→' + str(a)}, restored {g}")
+              if not ok: bad.append(t)
+          if bad: sys.exit('Restore check FAILED for: ' + ', '.join(bad))
+          print(f'Restore check passed: {len(got)} tables, {sum(map(int, got.values()))} rows.')
+          PY
+
+      - name: 4. Rehearse the migrations on the restored copy (never on production)
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ env.RESTORE_URL }}
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund > /dev/null
+          npx prisma migrate status --schema=prisma/schema.prisma || true
+          npx prisma migrate deploy --schema=prisma/schema.prisma
+          "$RUNNER_TEMP/bk/counts.sh" "$RESTORE_URL" "$RUNNER_TEMP/bk/migrated.txt"
+          python3 - "$RUNNER_TEMP/bk" <<'PY'
+          import sys
+          d = sys.argv[1]
+          rd = lambda f: dict(l.rsplit(' ', 1) for l in open(f'{d}/{f}') if l.strip())
+          got, mig = rd('restored.txt'), rd('migrated.txt')
+          lost = [t for t in got if t != 'public._prisma_migrations' and int(mig.get(t, -1)) < int(got[t])]
+          for t in sorted(mig):
+              note = 'new table' if t not in got else ('' if mig[t] == got[t] else f'{got[t]} → {mig[t]}')
+              print(f"{t}: {mig[t]} {note}")
+          if lost: sys.exit('Rows LOST by the migrations in: ' + ', '.join(lost))
+          print('Migrations applied on the copy without losing a row.')
+          PY
+
+      - name: 5. Encrypt, prove it decrypts, keep only the encrypted file
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/bk"
+          plain=$(sha256sum tikboz.dump | cut -d' ' -f1)
+          printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 --output tikboz.dump.gpg tikboz.dump
+          printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --decrypt --output check.dump tikboz.dump.gpg 2> /dev/null
+          test "$(sha256sum check.dump | cut -d' ' -f1)" = "$plain" || { echo "::error::decryption check failed"; exit 1; }
+          rm -f tikboz.dump check.dump
+          stamp=$(date -u +%Y%m%d-%H%M%S)
+          mkdir -p "$RUNNER_TEMP/out"
+          mv tikboz.dump.gpg "$RUNNER_TEMP/out/tikboz-$stamp.dump.gpg"
+          cp prod-before.txt "$RUNNER_TEMP/out/tikboz-$stamp.row-counts.txt"
+          echo "$plain  (sha256 of the decrypted .dump)" > "$RUNNER_TEMP/out/tikboz-$stamp.sha256.txt"
+          ls -l "$RUNNER_TEMP/out"
+          {
+            echo "### Backup verified"
+            echo "- Encrypted file: \`tikboz-$stamp.dump.gpg\` (artifact of this run, kept 14 days)"
+            echo "- Restore into a fresh PostgreSQL: row counts identical"
+            echo "- Prisma migrations of \`$REHEARSE_REF\` applied on the restored copy without losing a row"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the encrypted backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: tikboz-db-backup-encrypted
+          path: ${{ runner.temp }}/out/
+          retention-days: 14
+          if-no-files-found: error

@@ -1,4 +1,5 @@
 const rw = require('../services/referralWheel.service');
+const R = require('../services/wheelRewards.service');
 const { body } = require('express-validator');
 const { asyncHandler } = require('../utils/helpers');
 
@@ -6,7 +7,7 @@ const status = asyncHandler(async (req, res) => res.json(await rw.status(req.use
 
 const spinValidators = [body('requestId').isString().trim().isLength({ min: 8, max: 64 }).withMessage('requestId required')];
 
-const spin = asyncHandler(async (req, res) => res.json(await rw.spin(req.user.id, req.body.requestId)));
+const spin = asyncHandler(async (req, res) => res.json(await rw.spin(req.user.id, req.body.requestId, Date.now(), R.clientFeatures(req))));
 
 const leaderboard = asyncHandler(async (req, res) => {
   const cfg = await rw.getConfig();

@@ -93,6 +93,10 @@ model User {
   referralAdjustments  ReferralAdjustment[]
   vipRewardClaims      VipRewardClaim[]
 
+  // ---- TIKBOZ v1.7: wheel rewards (wallet) and participations
+  wheelRewards         WheelReward[]
+  wheelSpinCredits     WheelSpinCredit[]
+
   @@index([email])
   @@index([referralCode])
   @@index([status])
@@ -429,9 +433,34 @@ model WheelPrize {
   color     String   @default("#ff3b5c")
   isActive  Boolean  @default(true)
   sortOrder Int      @default(0)
-  type      String   @default("POINTS") // POINTS | GIFT | NOTHING
+  type      String   @default("POINTS") // POINTS | BONUS_POINTS | VIP_DAYS | VIP_DISCOUNT | VIP_UPGRADE | CUSTOM | NOTHING (GIFT = legacy CUSTOM)
   giftText  String?
   spinLogs  SpinLog[]
+
+  // ---- TIKBOZ v1.7: prize types (points / VIP days / VIP discount / VIP upgrade / custom gift / nothing), VIP offers,
+  // stock and winner limits, validity window, audience, safe (soft) delete. weight = chance in basis points (1/100 %).
+  description       String?
+  imageUrl          String?
+  icon              String?
+  vipDays           Int?
+  vipPlanKey        String?
+  discountPct       Int?
+  rewardValidDays   Int?
+  existingVipPolicy String?   // ADD_TO_END | EXTEND_CURRENT | UPGRADE_PLAN | CONVERT_TO_POINTS
+  fallbackPoints    BigInt?
+  stockTotal        Int?
+  stockUsed         Int       @default(0)
+  maxWinners        Int?
+  winnersCount      Int       @default(0)
+  maxWinsPerUser    Int?
+  startsAt          DateTime?
+  endsAt            DateTime?
+  audience          String?   // ALL | VIP | NON_VIP | SELECTED
+  targetUserIds     Json?
+  isOffer           Boolean   @default(false)
+  deletedAt         DateTime?
+  createdAt         DateTime? @default(now())
+  updatedAt         DateTime? @updatedAt
 }
 
 model SpinLog {
@@ -444,6 +473,12 @@ model SpinLog {
   isExtraSpin Boolean    @default(false)
   requestId   String?    @unique // idempotency key sent by the app
   createdAt   DateTime   @default(now())
+  // v1.7: snapshot of the result (rows are append-only in the database)
+  prizeType   String?
+  prizeLabel  String?
+  rewardId    String?
+  source      String?    // DAILY | EXTRA | CREDIT (null = before v1.7)
+  creditId    String?
 
   @@index([userId, createdAt])
   @@index([prizeId])
@@ -667,6 +702,31 @@ model ReferralWheelPrize {
   isActive  Boolean        @default(true)
   sortOrder Int            @default(0)
   spins     ReferralSpin[]
+
+  // ---- TIKBOZ v1.7: prize types (points / VIP days / VIP discount / VIP upgrade / custom gift / nothing), VIP offers,
+  // stock and winner limits, validity window, audience, safe (soft) delete. weight = chance in basis points (1/100 %).
+  description       String?
+  imageUrl          String?
+  icon              String?
+  vipDays           Int?
+  vipPlanKey        String?
+  discountPct       Int?
+  rewardValidDays   Int?
+  existingVipPolicy String?   // ADD_TO_END | EXTEND_CURRENT | UPGRADE_PLAN | CONVERT_TO_POINTS
+  fallbackPoints    BigInt?
+  stockTotal        Int?
+  stockUsed         Int       @default(0)
+  maxWinners        Int?
+  winnersCount      Int       @default(0)
+  maxWinsPerUser    Int?
+  startsAt          DateTime?
+  endsAt            DateTime?
+  audience          String?   // ALL | VIP | NON_VIP | SELECTED
+  targetUserIds     Json?
+  isOffer           Boolean   @default(false)
+  deletedAt         DateTime?
+  createdAt         DateTime? @default(now())
+  updatedAt         DateTime? @updatedAt
 }
 
 model ReferralSpin {
@@ -681,6 +741,10 @@ model ReferralSpin {
   roundKey        String
   requestId       String             @unique
   createdAt       DateTime           @default(now())
+  // v1.7: a spin uses one participation (credit); invitesConsumed stays 0 for new spins
+  prizeType       String?
+  rewardId        String?
+  creditId        String?
 
   @@index([userId, createdAt])
   @@index([roundKey])
@@ -779,4 +843,70 @@ model AppRelease {
   playUrl           String?
   createdById       String?
   createdAt         DateTime @default(now())
+}
+
+// ================= TIKBOZ v1.7: WHEEL REWARDS + PARTICIPATIONS =================
+/// One row per prize won (both wheels) or granted by an admin. Points and VIP are delivered in the same database
+/// transaction as the spin; a VIP discount stays ACTIVE until used or expired; a custom gift stays PENDING until an
+/// admin delivers it. Corrections never edit the spin: they change this row's status and add a CORRECTION row.
+model WheelReward {
+  id                String    @id @default(uuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wheel             String    // LUCKY | REFERRAL | ADMIN
+  spinId            String?   @unique
+  prizeId           String?
+  prizeType         String    // POINTS | BONUS_POINTS | VIP_DAYS | VIP_DISCOUNT | VIP_UPGRADE | CUSTOM
+  label             String
+  points            BigInt    @default(0)
+  vipDays           Int?
+  vipPlanKey        String?
+  discountPct       Int?
+  giftText          String?
+  status            String    // DELIVERED | ACTIVE | RESERVED | USED | EXPIRED | PENDING | CONVERTED | CANCELLED
+  policyApplied     String?
+  vipSubscriptionId String?
+  vipUntilAfter     DateTime?
+  expiresAt         DateTime?
+  deliveredAt       DateTime?
+  usedAt            DateTime?
+  usedRef           String?
+  source            String    @default("SPIN") // SPIN | ADMIN_GRANT | CORRECTION
+  correctsId        String?
+  actorId           String?
+  reason            String?
+  isOffer           Boolean   @default(false)
+  idempotencyKey    String?   @unique
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([wheel, createdAt])
+  @@index([status])
+  @@index([prizeId])
+}
+
+/// Participations ("spins") a user can use: granted by an admin or earned from qualified referrals (levels).
+/// A spin uses one unit (usedCount + 1) of the oldest valid grant; grants are never deleted (history).
+model WheelSpinCredit {
+  id             String    @id @default(uuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wheel          String    // LUCKY | REFERRAL
+  quantity       Int
+  usedCount      Int       @default(0)
+  source         String    // ADMIN_GRANT | REFERRAL_LEVEL | CORRECTION
+  referralsUsed  Int       @default(0)
+  epoch          Int?
+  cycle          Int?
+  level          Int?
+  expiresAt      DateTime?
+  actorId        String?
+  reason         String?
+  idempotencyKey String?   @unique
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([userId, wheel, createdAt])
+  @@index([source, createdAt])
 }

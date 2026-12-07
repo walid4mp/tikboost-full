@@ -73,82 +73,109 @@ async function logAdmin(tx, actor, action, target, details) {
 
 /**
  * Grant / extend / renew / gift VIP.
- * opts: { userId, planKey?, days?, endAt?, startAt?, kind: ADMIN_GRANT|GIFT|EXTENSION|RENEWAL|PAID|PLAY,
+ * opts: { userId, planKey?, days?, endAt?, startAt?, kind: ADMIN_GRANT|GIFT|EXTENSION|RENEWAL|PAID|PLAY|WHEEL*,
  *         priceCents?, currency?, method?, reference?, note?, actor?, subscriptionId? (approve an existing row) }
  * - endAt: explicit end date (admin "set start/end"); otherwise days (or the plan duration) are added to
  *   max(now, current end) so a running subscription is extended, never shortened.
+ * grantInTx runs inside the caller's transaction (the wheel delivers VIP atomically with the spin row).
  */
-async function grant(opts) {
-  const settings = await getSettings();
-  const now = new Date();
+async function grantInTx(tx, opts, settings) {
+  const now = opts.now ? new Date(opts.now) : new Date();
   const kind = String(opts.kind || 'ADMIN_GRANT');
   const plan = opts.planKey ? planByKey(settings, opts.planKey) : null;
   if (opts.planKey && !plan) throw new AppError('باقة VIP غير موجودة', 400, 'VIP_PLAN_NOT_FOUND');
 
-  const result = await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${opts.userId} FOR UPDATE`;
-    const user = await tx.user.findUnique({ where: { id: opts.userId } });
-    if (!user || user.deletedAt) throw new AppError('المستخدم غير موجود', 404, 'USER_NOT_FOUND');
+  await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${opts.userId} FOR UPDATE`;
+  const user = await tx.user.findUnique({ where: { id: opts.userId } });
+  if (!user || user.deletedAt) throw new AppError('المستخدم غير موجود', 404, 'USER_NOT_FOUND');
 
-    let startsAt;
-    let expiresAt;
-    if (opts.endAt) {
-      expiresAt = new Date(opts.endAt);
-      startsAt = opts.startAt ? new Date(opts.startAt) : now;
-      if (Number.isNaN(expiresAt.getTime()) || Number.isNaN(startsAt.getTime())) throw new AppError('تاريخ غير صالح', 400, 'VIP_BAD_DATE');
-      if (expiresAt <= now) throw new AppError('تاريخ النهاية يجب أن يكون في المستقبل', 400, 'VIP_END_IN_PAST');
-      if (startsAt >= expiresAt) throw new AppError('تاريخ البداية يجب أن يسبق النهاية', 400, 'VIP_BAD_RANGE');
-    } else {
-      const days = Math.round(Number(opts.days || (plan && plan.durationDays) || 30));
-      if (!Number.isFinite(days) || days < 1 || days > 3650) throw new AppError('المدة يجب أن تكون بين 1 و 3650 يوماً', 400, 'VIP_BAD_DURATION');
-      startsAt = isActive(user, now) ? new Date(user.vipProUntil) : now;
-      expiresAt = new Date(startsAt.getTime() + days * DAY);
-    }
-    const durationDays = Math.max(1, Math.round((expiresAt.getTime() - startsAt.getTime()) / DAY));
+  let startsAt;
+  let expiresAt;
+  if (opts.endAt) {
+    expiresAt = new Date(opts.endAt);
+    startsAt = opts.startAt ? new Date(opts.startAt) : now;
+    if (Number.isNaN(expiresAt.getTime()) || Number.isNaN(startsAt.getTime())) throw new AppError('تاريخ غير صالح', 400, 'VIP_BAD_DATE');
+    if (expiresAt <= now) throw new AppError('تاريخ النهاية يجب أن يكون في المستقبل', 400, 'VIP_END_IN_PAST');
+    if (startsAt >= expiresAt) throw new AppError('تاريخ البداية يجب أن يسبق النهاية', 400, 'VIP_BAD_RANGE');
+  } else {
+    const days = Math.round(Number(opts.days || (plan && plan.durationDays) || 30));
+    if (!Number.isFinite(days) || days < 1 || days > 3650) throw new AppError('المدة يجب أن تكون بين 1 و 3650 يوماً', 400, 'VIP_BAD_DURATION');
+    startsAt = isActive(user, now) ? new Date(user.vipProUntil) : now;
+    expiresAt = new Date(startsAt.getTime() + days * DAY);
+  }
+  const durationDays = Math.max(1, Math.round((expiresAt.getTime() - startsAt.getTime()) / DAY));
 
-    let sub;
-    if (opts.subscriptionId) {
-      // approve a PENDING paid request exactly once (a second click cannot extend twice)
-      const moved = await tx.vipSubscription.updateMany({
-        where: { id: opts.subscriptionId, userId: user.id, status: 'PENDING' },
-        data: { status: 'ACTIVE', startsAt, expiresAt, kind, durationDays, actorId: opts.actor ? opts.actor.id : null },
-      });
-      if (moved.count !== 1) throw new AppError('هذا الطلب تمت معالجته مسبقاً', 409, 'VIP_ALREADY_PROCESSED');
-      sub = await tx.vipSubscription.findUnique({ where: { id: opts.subscriptionId } });
-    } else {
-      sub = await tx.vipSubscription.create({
-        data: {
-          userId: user.id, status: 'ACTIVE', startsAt, expiresAt, kind, durationDays,
-          planKey: plan ? plan.key : (user.vipPlanKey || null),
-          priceCents: Math.max(0, Number(opts.priceCents || 0)),
-          currency: String(opts.currency || settings.vipPro?.currency || 'USD').slice(0, 8),
-          method: String(opts.method || (kind === 'PLAY' ? 'google_play' : 'admin_grant')).slice(0, 40),
-          reference: opts.reference ? String(opts.reference).slice(0, 255) : null,
-          notes: opts.note ? JSON.stringify({ note: String(opts.note).slice(0, 500) }) : null,
-          actorId: opts.actor ? opts.actor.id : null,
-        },
-      });
-    }
-    const planKey = sub.planKey || (plan ? plan.key : user.vipPlanKey) || null;
-    const wasActive = isActive(user, now);
-    const updated = await tx.user.update({ where: { id: user.id }, data: { vipProUntil: expiresAt, vipPlanKey: planKey } });
+  let sub;
+  if (opts.subscriptionId) {
+    // approve a PENDING paid request exactly once (a second click cannot extend twice)
+    const moved = await tx.vipSubscription.updateMany({
+      where: { id: opts.subscriptionId, userId: user.id, status: 'PENDING' },
+      data: { status: 'ACTIVE', startsAt, expiresAt, kind, durationDays, actorId: opts.actor ? opts.actor.id : null },
+    });
+    if (moved.count !== 1) throw new AppError('هذا الطلب تمت معالجته مسبقاً', 409, 'VIP_ALREADY_PROCESSED');
+    sub = await tx.vipSubscription.findUnique({ where: { id: opts.subscriptionId } });
+  } else {
+    sub = await tx.vipSubscription.create({
+      data: {
+        userId: user.id, status: 'ACTIVE', startsAt, expiresAt, kind, durationDays,
+        planKey: plan ? plan.key : (user.vipPlanKey || null),
+        priceCents: Math.max(0, Number(opts.priceCents || 0)),
+        currency: String(opts.currency || settings.vipPro?.currency || 'USD').slice(0, 8),
+        method: String(opts.method || (kind === 'PLAY' ? 'google_play' : 'admin_grant')).slice(0, 40),
+        reference: opts.reference ? String(opts.reference).slice(0, 255) : null,
+        notes: opts.note ? JSON.stringify({ note: String(opts.note).slice(0, 500) }) : null,
+        actorId: opts.actor ? opts.actor.id : null,
+      },
+    });
+  }
+  const planKey = (plan ? plan.key : null) || sub.planKey || user.vipPlanKey || null;
+  const wasActive = isActive(user, now);
+  const updated = await tx.user.update({ where: { id: user.id }, data: { vipProUntil: expiresAt, vipPlanKey: planKey } });
 
-    // rewards configured by the admin (each one at most once per subscription row)
-    const rw = settings.vipPro?.rewards || {};
-    const paid = [];
-    const renewal = wasActive || kind === 'RENEWAL' || kind === 'EXTENSION';
-    if (renewal && rw.renewalPoints > 0) {
-      await adjustPoints(user.id, BigInt(rw.renewalPoints), 'ADMIN_GRANT', { kind: 'VIP_RENEWAL', refType: 'VipSubscription', refId: sub.id, idempotencyKey: `vip-renewal:${sub.id}`, actorId: opts.actor ? opts.actor.id : null, note: 'VIP renewal reward' }, tx);
-      paid.push({ kind: 'VIP_RENEWAL', points: rw.renewalPoints });
-    }
-    if (['ADMIN_GRANT', 'GIFT'].includes(kind) && rw.grantGiftPoints > 0) {
-      await adjustPoints(user.id, BigInt(rw.grantGiftPoints), 'ADMIN_GRANT', { kind: 'VIP_GIFT', refType: 'VipSubscription', refId: sub.id, idempotencyKey: `vip-gift:${sub.id}`, actorId: opts.actor ? opts.actor.id : null, note: 'VIP gift' }, tx);
-      paid.push({ kind: 'VIP_GIFT', points: rw.grantGiftPoints });
-    }
-    await logAdmin(tx, opts.actor, `VIP_${kind}`, user.id, { subscriptionId: sub.id, planKey, startsAt, expiresAt, durationDays, note: opts.note || null, rewards: paid });
-    return { user: updated, subscription: sub, rewards: paid };
-  });
-  return result;
+  // rewards configured by the admin (each one at most once per subscription row). A wheel prize is already the
+  // reward, so it never triggers the renewal / gift points.
+  const rw = settings.vipPro?.rewards || {};
+  const paid = [];
+  const fromWheel = kind.startsWith('WHEEL');
+  const renewal = !fromWheel && (wasActive || kind === 'RENEWAL' || kind === 'EXTENSION');
+  if (renewal && rw.renewalPoints > 0) {
+    await adjustPoints(user.id, BigInt(rw.renewalPoints), 'ADMIN_GRANT', { kind: 'VIP_RENEWAL', refType: 'VipSubscription', refId: sub.id, idempotencyKey: `vip-renewal:${sub.id}`, actorId: opts.actor ? opts.actor.id : null, note: 'VIP renewal reward' }, tx);
+    paid.push({ kind: 'VIP_RENEWAL', points: rw.renewalPoints });
+  }
+  if (['ADMIN_GRANT', 'GIFT'].includes(kind) && rw.grantGiftPoints > 0) {
+    await adjustPoints(user.id, BigInt(rw.grantGiftPoints), 'ADMIN_GRANT', { kind: 'VIP_GIFT', refType: 'VipSubscription', refId: sub.id, idempotencyKey: `vip-gift:${sub.id}`, actorId: opts.actor ? opts.actor.id : null, note: 'VIP gift' }, tx);
+    paid.push({ kind: 'VIP_GIFT', points: rw.grantGiftPoints });
+  }
+  await logAdmin(tx, opts.actor, `VIP_${kind}`, user.id, { subscriptionId: sub.id, planKey, startsAt, expiresAt, durationDays, note: opts.note || null, rewards: paid });
+  return { user: updated, subscription: sub, rewards: paid, wasActive };
+}
+
+async function grant(opts) {
+  const settings = await getSettings();
+  return prisma.$transaction((tx) => grantInTx(tx, opts, settings));
+}
+
+/** Plans ordered from the lowest to the highest tier (perk level first, then the admin's order). */
+function plansByTier(settings) {
+  return (settings.vipPro?.plans || []).filter((p) => p && p.enabled !== false)
+    .slice().sort((a, b) => (Number(a.bonusPerTask) || 0) - (Number(b.bonusPerTask) || 0) || (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
+}
+
+/** The next plan above `currentKey` (null when there is none). Without a current plan: the lowest plan. */
+function nextHigherPlan(settings, currentKey) {
+  const list = plansByTier(settings);
+  if (!list.length) return null;
+  const i = list.findIndex((p) => p.key === currentKey);
+  if (i < 0) return currentKey ? null : list[0];
+  return list[i + 1] || null;
+}
+
+/** true when plan `a` is a higher tier than plan `b`. */
+function isHigherPlan(settings, aKey, bKey) {
+  const list = plansByTier(settings);
+  const ia = list.findIndex((p) => p.key === aKey);
+  const ib = list.findIndex((p) => p.key === bKey);
+  return ia >= 0 && (ib < 0 || ia > ib);
 }
 
 /** Suspend: perks stop now, the remaining time is kept for resume(). */
@@ -257,4 +284,4 @@ async function sweepExpired(now = new Date()) {
   return r.count;
 }
 
-module.exports = { planByKey, publicPlan, isActive, statusFor, grant, suspend, resume, cancel, listSubscribers, claimReward, sweepExpired };
+module.exports = { planByKey, publicPlan, isActive, statusFor, grant, grantInTx, plansByTier, nextHigherPlan, isHigherPlan, suspend, resume, cancel, listSubscribers, claimReward, sweepExpired };

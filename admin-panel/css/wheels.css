@@ -24,7 +24,7 @@
 .wform .wgr { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .wfld { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); }
 .wfld.wide { grid-column: 1 / -1; }
-.wfld input, .wfld select, .wfld textarea, .wprize-table input, .wprize-table select, .wranks input, .wmodal input, .wtool input, .wtool select {
+.wfld input, .wfld select, .wfld textarea, .wprize-table input, .wprize-table select, .wranks input, .wmodal input, .wmodal select, .wmodal textarea, .wtool input, .wtool select, .wodds input, .wlevels input {
   background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 10px 12px; border-radius: 10px; outline: none; font-size: 14px; min-width: 0; width: 100%;
 }
 .wfld input:focus, .wfld select:focus, .wfld textarea:focus, .wprize-table input:focus, .wtool input:focus { border-color: var(--blue); }
@@ -75,4 +75,49 @@
   .wtool .wdate { flex: 1 1 45%; }
   .wtool .wdate input { min-width: 0; }
   .wpager { flex-wrap: wrap; }
+}
+
+.wtool > select, .wtool > input[type=search], .wtool > input[type=text] { width: auto; flex: 1 1 170px; min-width: 150px; }
+.wtool > .wchk { flex: 0 0 auto; }
+/* v1.7 — Wheel Management: prize editor, odds table, levels, offers, winners, individual control */
+.wtitle { margin: 0 0 12px; font-size: 18px; }
+.wmodal.wide .modal-card { width: min(920px, 96vw); max-height: 92vh; overflow-y: auto; }
+.weditor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.weditor .wgr { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.weditor h4 { margin: 10px 0 0; font-size: 13px; color: var(--text); }
+.wfld textarea { resize: vertical; }
+.wchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.wchip { background: transparent; border: 1px solid var(--border); color: var(--text); border-radius: 999px; padding: 4px 10px; font-size: 12px; min-height: 30px; }
+.wchip:hover { border-color: var(--blue); }
+.werr { margin-top: 10px; }
+.wprize-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wswatch { width: 8px; height: 34px; border-radius: 4px; flex: 0 0 auto; }
+.wicon { font-size: 22px; line-height: 1; flex: 0 0 auto; }
+.wthumb { width: 36px; height: 36px; object-fit: cover; border-radius: 8px; flex: 0 0 auto; border: 1px solid var(--border); }
+.wuser .badge { margin-top: 3px; align-self: flex-start; }
+.wodds { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 4px; }
+.wodds-table { min-width: 420px; }
+.wodds input, .wlevels input { max-width: 140px; }
+.wodds input.bad { border-color: var(--red); }
+.wtotal { font-size: 16px; }
+.wtotal.ok { color: var(--green); }
+.wtotal.bad { color: var(--red); }
+.wodds-msg { color: var(--muted); font-size: 12px; }
+.wlevels-table { min-width: 460px; }
+.wpresets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.wpreset { min-height: 38px; }
+.wchecklist { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.wchecklist li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text); }
+.wchecklist li.bad { color: var(--warn); }
+.wrules { color: var(--text); font-size: 13px; margin: 6px 0; line-height: 1.7; }
+.wgrant { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+.wgrant h4 { margin-top: 0; }
+.wcode { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); }
+.wwin-table { min-width: 1100px; }
+.wwin-table .wact { flex-wrap: wrap; }
+.wfld input:disabled { opacity: 0.5; }
+.wfld input[type=color] { height: 42px; padding: 4px; cursor: pointer; }
+@media (max-width: 700px) {
+  .weditor .wgr { grid-template-columns: minmax(0, 1fr); }
+  .wtitle { font-size: 16px; }
 }

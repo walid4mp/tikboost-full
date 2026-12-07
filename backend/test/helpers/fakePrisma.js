@@ -26,14 +26,20 @@ const UNIQUE = {
   referralMilestoneAward: [['userId', 'milestone']],
   appRelease: [['build']],
   pointPackage: [['slug']],
+  // v1.7
+  wheelReward: [['spinId'], ['idempotencyKey']],
+  wheelSpinCredit: [['idempotencyKey']],
 };
 const DEFAULTS = {
   user: () => ({ role: 'USER', status: 'ACTIVE', points: 0n, totalEarned: 0n, totalSpent: 0n, emailVerified: false, emailVerifiedAt: null, authProvider: 'PASSWORD', sessionVersion: 0, deletedAt: null, signupIp: null, deviceId: null, fcmToken: null, referredById: null, freezeUntil: null, banReason: null, avatarUrl: null, gender: null, countryCode: null, lastIp: null, lastLoginAt: null, adminPermissions: null, vipProUntil: null, referralAdjustTotal: 0, referralAdjustReward: 0, vipPlanKey: null }),
   emailOtp: () => ({ attempts: 0, consumedAt: null, requestIp: null }),
   referralInvite: () => ({ status: 'PENDING', rejectReason: null, qualifiedAt: null, isLegacy: false }),
-  referralWheelPrize: () => ({ points: 0n, type: 'POINTS', giftText: null, weight: 10, color: '#7c4dff', isActive: true, sortOrder: 0 }),
-  wheelPrize: () => ({ points: 0n, type: 'POINTS', giftText: null, weight: 10, color: '#ff3b5c', isActive: true, sortOrder: 0 }),
-  spinLog: () => ({ isExtraSpin: false, requestId: null }),
+  referralWheelPrize: () => ({ points: 0n, type: 'POINTS', giftText: null, weight: 10, color: '#7c4dff', isActive: true, sortOrder: 0, stockTotal: null, stockUsed: 0, maxWinners: null, winnersCount: 0, maxWinsPerUser: null, startsAt: null, endsAt: null, audience: null, targetUserIds: null, isOffer: false, deletedAt: null, vipDays: null, vipPlanKey: null, discountPct: null, rewardValidDays: null, existingVipPolicy: null, fallbackPoints: null, description: null, imageUrl: null, icon: null }),
+  wheelPrize: () => ({ points: 0n, type: 'POINTS', giftText: null, weight: 10, color: '#ff3b5c', isActive: true, sortOrder: 0, stockTotal: null, stockUsed: 0, maxWinners: null, winnersCount: 0, maxWinsPerUser: null, startsAt: null, endsAt: null, audience: null, targetUserIds: null, isOffer: false, deletedAt: null, vipDays: null, vipPlanKey: null, discountPct: null, rewardValidDays: null, existingVipPolicy: null, fallbackPoints: null, description: null, imageUrl: null, icon: null }),
+  spinLog: () => ({ isExtraSpin: false, requestId: null, prizeType: null, prizeLabel: null, rewardId: null, source: null, creditId: null }),
+  referralSpin: () => ({ invitesConsumed: 0, prizeType: null, rewardId: null, creditId: null }),
+  wheelReward: () => ({ spinId: null, prizeId: null, points: 0n, vipDays: null, vipPlanKey: null, discountPct: null, giftText: null, policyApplied: null, vipSubscriptionId: null, vipUntilAfter: null, expiresAt: null, deliveredAt: null, usedAt: null, usedRef: null, source: 'SPIN', correctsId: null, actorId: null, reason: null, isOffer: false, idempotencyKey: null, updatedAt: new Date() }),
+  wheelSpinCredit: () => ({ usedCount: 0, referralsUsed: 0, epoch: null, cycle: null, level: null, expiresAt: null, actorId: null, reason: null, idempotencyKey: null, updatedAt: new Date() }),
   dailyUsage: () => ({ wheelDailySpinsUsed: 0, wheelExtraSpinsEarned: 0, wheelExtraSpinsUsed: 0, wheelPointsWon: 0n }),
   referralWheelRound: () => ({ endsAt: null, notifiedAt: null }),
   campaign: () => ({ status: 'ACTIVE' }),
@@ -55,6 +61,7 @@ const DEFAULTS = {
 const RELATIONS = {
   spinLog: { user: ['userId', 'user'], prize: ['prizeId', 'wheelPrize'] },
   referralSpin: { user: ['userId', 'user'] },
+  wheelReward: { user: ['userId', 'user'] },
   referralInvite: { referrer: ['referrerId', 'user'], referee: ['refereeId', 'user'] },
   referralContestAward: { user: ['userId', 'user'] },
   pointLog: { user: ['userId', 'user'] },
@@ -64,7 +71,7 @@ const RELATIONS = {
   adminLog: { actor: ['actorId', 'user'] },
   passwordResetToken: { user: ['userId', 'user'] },
 };
-const MODELS = ['user', 'emailOtp', 'referralInvite', 'referralWheelPrize', 'referralSpin', 'referralWheelRound', 'referralContestAward', 'wheelPrize', 'pointPackage', 'spinLog', 'appSetting', 'pointLog', 'notification', 'refreshToken', 'deviceToken', 'passwordResetToken', 'adImpression', 'rewardSession', 'dailyUsage', 'campaign', 'task', 'adminLog', 'pointBatch', 'purchase', 'paymentEvent', 'vipSubscription', 'vipRewardClaim', 'emailLog', 'referralAdjustment', 'referralMilestoneAward', 'appRelease', 'offer'];
+const MODELS = ['user', 'emailOtp', 'referralInvite', 'referralWheelPrize', 'referralSpin', 'referralWheelRound', 'referralContestAward', 'wheelPrize', 'pointPackage', 'spinLog', 'appSetting', 'pointLog', 'notification', 'refreshToken', 'deviceToken', 'passwordResetToken', 'adImpression', 'rewardSession', 'dailyUsage', 'campaign', 'task', 'adminLog', 'pointBatch', 'purchase', 'paymentEvent', 'vipSubscription', 'vipRewardClaim', 'emailLog', 'referralAdjustment', 'referralMilestoneAward', 'appRelease', 'offer', 'wheelReward', 'wheelSpinCredit'];
 
 const ms = (v) => (v instanceof Date ? v.getTime() : v);
 const cmp = (a, b) => {
@@ -185,7 +192,7 @@ function createFakePrisma() {
         if (_sum) { out._sum = {}; for (const f of Object.keys(_sum)) { const vals = l.map((r) => r[f]).filter((v) => v != null); out._sum[f] = vals.length ? vals.reduce((a, b) => (typeof b === 'bigint' ? BigInt(a) + b : a + b), typeof vals[0] === 'bigint' ? 0n : 0) : null; } }
         return out;
       },
-      async groupBy({ by, where, _count, _sum, _min, orderBy, take }) {
+      async groupBy({ by, where, _count, _sum, _min, _max, orderBy, take }) {
         const groups = new Map();
         for (const r of rows().filter((x) => match(x, where))) { const key = by.map((b) => ms(r[b])).join('|'); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(r); }
         let out = [...groups.values()].map((l) => {
@@ -193,6 +200,7 @@ function createFakePrisma() {
           if (_count) g._count = { _all: l.length };
           if (_sum) { g._sum = {}; for (const f of Object.keys(_sum)) { const v = l.map((r) => r[f]).filter((x) => x != null); g._sum[f] = v.length ? v.reduce((a, b) => (typeof b === 'bigint' ? BigInt(a) + b : a + b), typeof v[0] === 'bigint' ? 0n : 0) : null; } }
           if (_min) { g._min = {}; for (const f of Object.keys(_min)) { const v = l.map((r) => r[f]).filter((x) => x != null).sort(cmp); g._min[f] = v[0] ?? null; } }
+          if (_max) { g._max = {}; for (const f of Object.keys(_max)) { const v = l.map((r) => r[f]).filter((x) => x != null).sort(cmp); g._max[f] = v.length ? v[v.length - 1] : null; } }
           return g;
         });
         const o = Array.isArray(orderBy) ? orderBy[0] : orderBy;

@@ -13,6 +13,13 @@ const REQUIRED_FIELDS = {
   PaymentEvent: ['provider', 'eventId'],
   VipRewardClaim: ['userId', 'kind', 'dayKey'],
   AppRelease: ['version', 'build'],
+  // TIKBOZ v1.7 (wheels)
+  WheelPrize: ['vipDays', 'discountPct', 'stockTotal', 'stockUsed', 'maxWinners', 'winnersCount', 'isOffer', 'deletedAt', 'audience'],
+  ReferralWheelPrize: ['vipDays', 'discountPct', 'stockTotal', 'stockUsed', 'maxWinners', 'winnersCount', 'isOffer', 'deletedAt', 'audience'],
+  SpinLog: ['prizeType', 'rewardId', 'source', 'creditId'],
+  ReferralSpin: ['prizeType', 'rewardId', 'creditId'],
+  WheelReward: ['wheel', 'spinId', 'prizeType', 'status', 'idempotencyKey', 'vipUntilAfter'],
+  WheelSpinCredit: ['wheel', 'quantity', 'usedCount', 'source', 'idempotencyKey'],
 };
 
 function main() {

@@ -4,9 +4,11 @@
  * Invariants (all enforced server-side, inside transactions that lock the user row):
  *  - an invite is one ReferralInvite row; refereeId is UNIQUE, so it can never be counted twice
  *  - an invite counts only when status = QUALIFIED (verified e-mail + admin conditions)
- *  - available = qualified - sum(invitesConsumed of the user's spins); history (qualified) never decreases
- *  - a spin is idempotent by `requestId` (UNIQUE) and pays exactly once, atomically with the spin row
+ *  - v1.7: qualified referrals are converted into PARTICIPATIONS by the admin's levels (e.g. 3 => 1, or 10 => 3 and
+ *    20 => 5), each level once per cycle (unique key); a spin uses one participation; history never decreases
+ *  - a spin is idempotent by `requestId` (UNIQUE) and delivers exactly once, atomically with the spin row
  */
+const crypto = require('crypto');
 const prisma = require('../config/db');
 const { AppError } = require('../utils/errors');
 const { adjustPoints } = require('./points.service');
@@ -128,12 +130,58 @@ async function userCounts(client, userId) {
   };
 }
 
+// v1.5 shape kept for callers that only need the basic fields (the app now receives wheelRewards.publicPrize)
 function publicPrize(p, chancePct) {
   return { id: p.id, label: p.label, points: String(p.points), type: p.type || 'POINTS', giftText: p.giftText || null, color: p.color, chancePct };
 }
 
 async function activePrizes(client = prisma) {
-  return client.referralWheelPrize.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
+  return client.referralWheelPrize.findMany({ where: { isActive: true, deletedAt: null }, orderBy: { sortOrder: 'asc' } });
+}
+
+/* ------------------------------------------------------------------ participations from referral levels */
+
+/**
+ * Converts the user's counted, not yet converted qualified referrals into participations, level by level
+ * (idempotent: one row per user / rules epoch / cycle / level). Must run inside a transaction holding the user row lock.
+ */
+async function syncReferralCredits(tx, userId, cfg, now = new Date()) {
+  // eslint-disable-next-line global-require
+  const R = require('./wheelRewards.service');
+  const rules = cfg.participation;
+  const from = rules.countFrom ? new Date(rules.countFrom) : null;
+  const since = from ? { gte: from } : undefined;
+  const [qualified, adjAgg, user, legacyAgg, credits] = await Promise.all([
+    tx.referralInvite.count({ where: { referrerId: userId, status: 'QUALIFIED', ...(since ? { qualifiedAt: since } : {}) } }),
+    since ? tx.referralAdjustment.aggregate({ where: { userId, countsForRewards: true, createdAt: since }, _sum: { delta: true } }) : null,
+    tx.user.findUnique({ where: { id: userId }, select: { referralAdjustReward: true } }),
+    // spins made before v1.7 consumed invites directly (they have no participation); later spins only record a share
+    tx.referralSpin.aggregate({ where: { userId, creditId: null, ...(since ? { createdAt: since } : {}) }, _sum: { invitesConsumed: true } }),
+    tx.wheelSpinCredit.findMany({ where: { userId, wheel: 'REFERRAL', source: 'REFERRAL_LEVEL', ...(since ? { createdAt: since } : {}) }, select: { epoch: true, cycle: true, level: true, referralsUsed: true } }),
+  ]);
+  const adj = since ? Number((adjAgg && adjAgg._sum && adjAgg._sum.delta) || 0) : Number((user && user.referralAdjustReward) || 0);
+  const counted = Math.max(0, qualified + adj);
+  const legacyConsumed = Number((legacyAgg && legacyAgg._sum && legacyAgg._sum.invitesConsumed) || 0);
+  const mine = credits.filter((c) => c.epoch === rules.epoch).sort((a, b) => a.cycle - b.cycle || a.level - b.level);
+  const converted = credits.reduce((sum, c) => sum + Number(c.referralsUsed || 0), 0);
+  const available = Math.max(0, counted - legacyConsumed - converted);
+  const last = mine.length ? { cycle: mine[mine.length - 1].cycle, level: mine[mine.length - 1].level } : null;
+  const plan = E.referralConversions(rules, available, last);
+  let expiresAt = null;
+  if (!rules.keepUnusedSpins) {
+    const s = E.scheduleState(cfg, now.getTime());
+    expiresAt = s.isOpen && s.closesAt && s.roundKey !== 'always' ? new Date(s.closesAt) : new Date(now.getTime() + rules.unusedSpinsValidDays * 86400000);
+  }
+  for (const g of plan.grants) {
+    // eslint-disable-next-line no-await-in-loop
+    await R.grantCreditsInTx(tx, {
+      userId, wheel: 'REFERRAL', quantity: g.spins, source: 'REFERRAL_LEVEL', referralsUsed: g.referralsUsed,
+      epoch: rules.epoch, cycle: g.cycle, level: g.level, expiresAt,
+      idempotencyKey: `ref-level:${userId}:${rules.epoch}:${g.cycle}:${g.level}`,
+      reason: `${g.referralsUsed} qualified referral(s) => ${g.spins} participation(s)`,
+    });
+  }
+  return { counted, qualifiedReal: qualified, available: plan.remaining, next: plan.next, granted: plan.grants };
 }
 
 /**
@@ -156,20 +204,45 @@ function scheduleView(cfg, nowMs) {
   };
 }
 
-async function buildMe(client, userId, cfg, sched) {
+async function buildMe(client, userId, cfg, sched, sync = null) {
+  // eslint-disable-next-line global-require
+  const R = require('./wheelRewards.service');
   const c = await userCounts(client, userId);
-  const acc = E.inviteAccounting({ qualified: c.qualified, consumed: c.consumed, required: cfg.requiredInvites });
-  const spins = await client.referralSpin.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 20 });
+  const now = new Date();
+  const [spinsAvailable, rewards, spins] = await Promise.all([
+    R.creditBalance(client, userId, 'REFERRAL', now),
+    client.wheelReward.findMany({ where: { userId, wheel: 'REFERRAL' }, orderBy: { createdAt: 'desc' }, take: 20 }),
+    client.referralSpin.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 20 }),
+  ]);
   let roundSpins = 0;
   const limited = roundLimited(cfg, sched.roundKey);
   if (limited) roundSpins = await client.referralSpin.count({ where: { userId, roundKey: sched.roundKey } });
   const roundOk = !(limited && roundSpins >= cfg.maxSpinsPerUserPerRound);
+  const next = sync ? sync.next : null;
+  const have = sync ? sync.available : 0;
+  const missing = next ? Math.max(0, next.increment - have) : 0;
+  const rewardBySpin = new Map(rewards.filter((r) => r.spinId).map((r) => [r.spinId, r]));
+  // v1.5 meaning kept for older apps: invites used by the spins already made, the rest is "available"
+  const required = cfg.requiredInvites;
+  const legacyAvailable = Math.max(0, c.qualified - c.consumed);
   return {
-    totalInvites: acc.totalInvites, invitedTotal: c.invitedTotal, qualifiedInvites: acc.totalInvites, pendingInvites: c.pending,
-    consumedInvites: acc.consumedInvites, availableInvites: acc.availableInvites, requiredInvites: acc.requiredInvites,
-    spinsCount: c.spinsCount, canSpin: acc.canSpin && roundOk, progressPct: acc.progressPct,
+    // v1.5 fields (older apps). canSpin = eligible (the app shows the schedule separately)
+    totalInvites: c.qualified, invitedTotal: c.invitedTotal, qualifiedInvites: c.qualified, pendingInvites: c.pending,
+    consumedInvites: c.consumed, availableInvites: legacyAvailable, requiredInvites: required,
+    spinsCount: c.spinsCount, canSpin: spinsAvailable > 0 && roundOk,
+    progressPct: Math.min(100, Math.floor((legacyAvailable / Math.max(1, required)) * 100)),
     displayInvites: c.displayQualified, adminAdjusted: c.adjustTotal, adminAdjustedForRewards: c.adjustReward,
-    wins: spins.map((s) => ({ prizeLabel: s.prizeLabel, points: String(s.points), at: s.createdAt.toISOString() })),
+    // v1.7
+    spinsAvailable, roundLimitReached: !roundOk,
+    referrals: {
+      qualified: c.realQualified, counted: sync ? sync.counted : c.qualified, availableTowardNext: have, pending: c.pending,
+      nextLevel: next ? { needed: next.increment, have, missing, spins: next.spins, threshold: next.threshold, cycle: next.cycle, level: next.level } : null,
+      exhausted: !next,
+    },
+    wins: spins.map((s) => {
+      const r = rewardBySpin.get(s.id);
+      return { prizeLabel: s.prizeLabel, points: String(s.points), at: s.createdAt.toISOString(), type: s.prizeType || 'POINTS', reward: r ? R.rewardView(r) : null };
+    }),
   };
 }
 
@@ -239,30 +312,48 @@ async function leaderboardView(cfg, viewerId, { hasSpun }) {
 
 /* ------------------------------------------------------------------ status + spin */
 
+function participationView(cfg) {
+  const p = cfg.participation;
+  return { levels: p.levels, repeat: p.repeat, newReferralsOnly: !!p.countFrom, countFrom: p.countFrom, keepUnusedSpins: p.keepUnusedSpins, unusedSpinsValidDays: p.unusedSpinsValidDays };
+}
+
 async function status(userId, now = Date.now()) {
+  // eslint-disable-next-line global-require
+  const R = require('./wheelRewards.service');
   const cfg = await getConfig();
   const sched = scheduleView(cfg, now);
-  const [prizes, me] = await Promise.all([activePrizes(), buildMe(prisma, userId, cfg, sched)]);
-  const pct = E.chancePcts(prizes);
+  // convert newly qualified referrals into participations (idempotent) so the numbers shown are exact
+  const sync = await prisma.$transaction(async (tx) => { await lockUser(tx, userId); return syncReferralCredits(tx, userId, cfg, new Date(now)); }, { timeout: 15000, maxWait: 10000 });
+  const prizes = await activePrizes();
+  const { pool } = await R.availableFor(prisma, 'REFERRAL', userId, prizes, now);
+  const me = await buildMe(prisma, userId, cfg, sched, sync);
   return {
     success: true, enabled: cfg.enabled,
-    config: { requiredInvites: cfg.requiredInvites, title: cfg.title, description: cfg.description },
+    config: { requiredInvites: cfg.requiredInvites, title: cfg.title, description: cfg.description, showOdds: cfg.showOdds },
+    participation: participationView(cfg),
     schedule: sched, me,
-    prizes: prizes.map((p, i) => publicPrize(p, pct[i])),
+    prizes: R.segmentsView(pool, cfg.showOdds),
     leaderboard: await leaderboardView(cfg, userId, { hasSpun: me.spinsCount > 0 }),
   };
 }
 
-async function spin(userId, requestId, now = Date.now()) {
+async function spin(userId, requestId, now = Date.now(), features = null) {
+  // eslint-disable-next-line global-require
+  const R = require('./wheelRewards.service');
+  // eslint-disable-next-line global-require
+  const { getSettings } = require('./appSettings.service');
   if (!REQUEST_ID_RE.test(String(requestId || ''))) throw new AppError('requestId مطلوب (8-64 حرفاً).', 400, 'REQUEST_ID_REQUIRED');
   const cfg = await getConfig();
+  const nowDate = new Date(now);
 
   const replay = async (rec) => {
     if (rec.userId !== userId) throw new AppError('requestId مستخدم من حساب آخر.', 409, 'REQUEST_ID_CONFLICT');
-    const prize = await prisma.referralWheelPrize.findUnique({ where: { id: rec.prizeId } });
-    const user = await prisma.user.findUnique({ where: { id: userId } });
+    const [prize, user, reward] = await Promise.all([
+      prisma.referralWheelPrize.findUnique({ where: { id: rec.prizeId } }), prisma.user.findUnique({ where: { id: userId } }),
+      rec.rewardId ? prisma.wheelReward.findUnique({ where: { id: rec.rewardId } }) : null,
+    ]);
     const sched = scheduleView(cfg, now);
-    return { success: true, replayed: true, prize: publicPrize(prize, null), points: String(rec.points), balance: String(user.points), me: await buildMe(prisma, userId, cfg, sched) };
+    return { success: true, replayed: true, prize: R.publicPrize(prize, null), reward: reward ? R.rewardView(reward) : null, points: String(rec.points), balance: String(user.points), me: await buildMe(prisma, userId, cfg, sched, null) };
   };
 
   const prior = await prisma.referralSpin.findUnique({ where: { requestId } });
@@ -275,9 +366,10 @@ async function spin(userId, requestId, now = Date.now()) {
       .withData({ state: s.state, nextOpenAt: s.nextOpenAt ? new Date(s.nextOpenAt).toISOString() : null });
   }
   const prizes = await activePrizes();
-  const chosen = E.pickWeighted(prizes);
-  if (!chosen) throw new AppError('لا توجد جوائز مفعّلة لعجلة الإحالة.', 503, 'NO_PRIZES');
-  const credit = chosen.type === 'POINTS' ? BigInt(chosen.points) : 0n;
+  const { pool, isVip } = await R.availableFor(prisma, 'REFERRAL', userId, prizes, now);
+  if (!pool.length) throw new AppError('لا توجد جوائز مفعّلة لعجلة الإحالة.', 503, 'NO_PRIZES');
+  R.assertClientCanSpin(pool, features);
+  const settings = await getSettings();
 
   let out;
   try {
@@ -285,24 +377,35 @@ async function spin(userId, requestId, now = Date.now()) {
       await lockUser(tx, userId);
       const dup = await tx.referralSpin.findUnique({ where: { requestId } });
       if (dup) return { dup };
-      const c = await userCounts(tx, userId);
-      const acc = E.inviteAccounting({ qualified: c.qualified, consumed: c.consumed, required: cfg.requiredInvites });
-      if (!acc.canSpin) {
-        throw new AppError(`تحتاج ${acc.requiredInvites} دعوة مؤهلة للمشاركة. المتاح لديك: ${acc.availableInvites}.`, 403, 'NOT_ENOUGH_INVITES')
-          .withData({ available: acc.availableInvites, required: acc.requiredInvites });
-      }
+      const sync = await syncReferralCredits(tx, userId, cfg, nowDate);
       if (roundLimited(cfg, s.roundKey)) {
         const inRound = await tx.referralSpin.count({ where: { userId, roundKey: s.roundKey } });
         if (inRound >= cfg.maxSpinsPerUserPerRound) throw new AppError('استخدمت مشاركتك في هذه الجولة.', 429, 'ROUND_SPIN_LIMIT');
       }
+      const credit = await R.useCreditInTx(tx, userId, 'REFERRAL', nowDate);
+      if (!credit) {
+        const n = sync.next;
+        const msg = n ? `تحتاج ${n.increment} إحالة مؤهلة للحصول على ${n.spins} مشاركة. لديك الآن ${sync.available}.` : 'لا توجد مشاركات متاحة لك حالياً.';
+        throw new AppError(msg, 403, 'NOT_ENOUGH_INVITES').withData({ available: sync.available, required: n ? n.increment : null, missing: n ? Math.max(0, n.increment - sync.available) : null, spinsAvailable: 0 });
+      }
+      const chosen = await R.drawInTx(tx, 'REFERRAL', pool, now, userId, isVip);
+      if (!chosen) throw new AppError('لا توجد جوائز متاحة في عجلة الإحالة حالياً.', 503, 'NO_PRIZES');
+      // the share of referrals this spin stands for (informational, keeps the v1.5 "consumed invites" numbers right)
+      const share = credit.source === 'REFERRAL_LEVEL' && credit.quantity > 0
+        ? Math.floor(credit.referralsUsed / credit.quantity) + (credit.usedCount === credit.quantity - 1 ? credit.referralsUsed % credit.quantity : 0)
+        : 0;
+      const spinId = crypto.randomUUID();
+      const reward = await R.deliverInTx(tx, { wheel: 'REFERRAL', userId, prize: chosen, spinId, settings, now: nowDate });
+      const credited = reward && (reward.prizeType === 'POINTS' || reward.prizeType === 'BONUS_POINTS' || reward.status === 'CONVERTED') ? BigInt(reward.points || 0) : 0n;
       const rec = await tx.referralSpin.create({
-        data: { userId, prizeId: chosen.id, prizeLabel: chosen.label, points: credit, invitesConsumed: acc.requiredInvites, roundKey: s.roundKey, requestId },
+        data: {
+          id: spinId, userId, prizeId: chosen.id, prizeLabel: chosen.label, points: credited, invitesConsumed: share, roundKey: s.roundKey, requestId,
+          prizeType: E.prizeType(chosen), rewardId: reward ? reward.id : null, creditId: credit.id,
+        },
       });
-      let user;
-      if (credit > 0n) user = await adjustPoints(userId, credit, 'SPIN_REWARD', { refType: 'ReferralSpin', refId: rec.id, note: `Referral wheel: ${chosen.label}` }, tx);
-      else user = await tx.user.findUnique({ where: { id: userId } });
-      return { rec, user };
-    }, { timeout: 15000, maxWait: 10000 });
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      return { rec, user, reward, chosen };
+    }, { timeout: 20000, maxWait: 10000 });
   } catch (e) {
     if (e && e.code === 'P2002') { // lost a race on the unique requestId -> behave as replay
       const again = await prisma.referralSpin.findUnique({ where: { requestId } });
@@ -311,8 +414,16 @@ async function spin(userId, requestId, now = Date.now()) {
     throw e;
   }
   if (out.dup) return replay(out.dup);
+  if (out.reward) await R.notifyReward(out.reward);
   const sched = scheduleView(cfg, now);
-  return { success: true, replayed: false, prize: publicPrize(chosen, null), points: String(out.rec.points), balance: String(out.user.points), me: await buildMe(prisma, userId, cfg, sched) };
+  const sync = await prisma.$transaction(async (tx) => { await lockUser(tx, userId); return syncReferralCredits(tx, userId, cfg, nowDate); }, { timeout: 15000, maxWait: 10000 });
+  let vip = null;
+  // eslint-disable-next-line global-require
+  try { vip = await require('./vip.service').statusFor(out.user); } catch (_) { vip = null; }
+  return {
+    success: true, replayed: false, prize: R.publicPrize(out.chosen, null), reward: out.reward ? R.rewardView(out.reward) : null,
+    points: String(out.rec.points), balance: String(out.user.points), me: await buildMe(prisma, userId, cfg, sched, sync), vip,
+  };
 }
 
 /* ------------------------------------------------------------------ scheduler jobs */
@@ -367,5 +478,5 @@ async function settleContest(now = Date.now(), notifyUser = null) {
 module.exports = {
   CONFIG_KEY, getConfig, saveConfig, registerInvite, qualifyInvite, qualifyInviteForReferee, sweepPending,
   status, spin, leaderboardView, rankedInviters, announceOpenRound, settleContest, contestKeyOf, scheduleView, publicName,
-  userCounts, activePrizes, publicPrize, lockUser, _resetCacheForTests,
+  userCounts, activePrizes, publicPrize, lockUser, syncReferralCredits, participationView, _resetCacheForTests,
 };

@@ -6,6 +6,7 @@ import '../i18n/tr_text.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import '../config/app_config.dart';
 import '../config/app_theme.dart';
 import '../providers/auth_provider.dart';
 import '../services/api_client.dart';
@@ -62,6 +63,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
   List<dynamic> offers = [];
   Map<String, dynamic> vip = {};
   Map<String, dynamic> vipStatus = {};
+  /// v1.7: VIP discounts won on the wheels (ACTIVE coupons from the server, with the price per plan).
+  List<Map<String, dynamic>> discounts = [];
   bool claimingVipReward = false;
   bool loading = true;
   bool submitting = false;
@@ -93,19 +96,25 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
       final config = Map<String, dynamic>.from(results[2].data['config'] ?? {});
       final payments = Map<String, dynamic>.from(config['payments'] ?? {});
       final offersData = List<dynamic>.from(results[3].data['offers'] ?? const []);
+      final discountData = results[1].data['discounts'] is List
+          ? (results[1].data['discounts'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+          : <Map<String, dynamic>>[];
       if (!mounted) return;
       setState(() {
         packages = List<dynamic>.from(results[0].data['packages'] ?? const []);
         vip = vipData;
         vipStatus = vipState;
         vipPlans = List<dynamic>.from(vipData['plans'] ?? const []);
-        // v1.6: when the admin enables "Google Play only", manual transfer methods are not offered at all
-        paymentMethods = payments['playBillingOnly'] == true
+        // v1.6: when the admin enables "Google Play only", manual transfer methods are not offered at all.
+        // v1.7: the Google Play build never shows them either (Play payments policy); the website APK may.
+        paymentMethods = payments['playBillingOnly'] == true || AppConfig.isPlayBuild
             ? <dynamic>[]
             : List<dynamic>.from(payments['methods'] ?? const [])
                 .where((m) => m is Map && m['enabled'] != false && m['type'] != 'google_play')
                 .toList();
-        offers = offersData;
+        // offers are paid with a manual method: not in the Google Play build
+        offers = AppConfig.isPlayBuild ? <dynamic>[] : offersData;
+        discounts = discountData;
       });
     } catch (_) {
       if (mounted) setState(() => loading = false);
@@ -171,6 +180,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
             if (vipPlan != null) {
               await ApiClient.instance.dio.post('/vip/google-play/verify', data: {
                 'planKey': vipPlan['key'], 'productId': purchase.productID, 'purchaseToken': token,
+                if (vipPlan['_discountRewardId'] != null) 'discountRewardId': vipPlan['_discountRewardId'],
               });
             } else {
               await ApiClient.instance.dio.post('/packages/google-play/verify', data: {
@@ -192,9 +202,9 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     }
   }
 
-  Future<void> _buyVipGooglePlay(Map<String, dynamic> plan) async {
+  Future<void> _buyVipGooglePlay(Map<String, dynamic> plan, {String? discountProductId, String? discountRewardId}) async {
     if (submitting) return;
-    final productId = '${plan['productId'] ?? plan['key'] ?? ''}'.trim();
+    final productId = (discountProductId ?? '${plan['productId'] ?? plan['key'] ?? ''}').trim();
     if (productId.isEmpty) { _message('أضف معرّف منتج Google Play لهذه الخطة.', error: true); return; }
     setState(() => submitting = true);
     try {
@@ -202,7 +212,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
       final response = await _billing.queryProductDetails({productId});
       if (response.error != null) throw Exception(response.error!.message);
       if (response.productDetails.isEmpty) throw Exception('لم يُعثر على اشتراك $productId. أنشئه كاشتراك في Play Console وبنفس المعرّف، ثم انشره في مسار اختبار.');
-      _billingVipPlans[productId] = plan;
+      _billingVipPlans[productId] = discountRewardId == null ? plan : {...plan, '_discountRewardId': discountRewardId};
       final started = await _billing.buyNonConsumable(
         purchaseParam: PurchaseParam(productDetails: response.productDetails.first, applicationUserName: '${plan['key']}'),
       );
@@ -219,6 +229,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     required int priceCents,
     required String currency,
     String? planKey,
+    String? discountRewardId,
   }) async {
     if (submitting) return;
     if (paymentMethods.isEmpty) {
@@ -253,6 +264,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
         response = await ApiClient.instance.dio.post('/packages/buy', data: body);
       } else {
         body['planKey'] = planKey ?? itemId;
+        if (discountRewardId != null) body['discountRewardId'] = discountRewardId;
         response = await ApiClient.instance.dio.post('/vip/subscribe', data: body);
       }
 
@@ -355,6 +367,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
             ],
             const SizedBox(height: 18),
             ..._vipRewardCards(),
+            ..._discountCards(),
             if (plans.isNotEmpty) ...[
               _sectionTitle('👑 VIP PRO', '${plans.length} باقات'),
               const SizedBox(height: 10),
@@ -382,12 +395,12 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
       borderRadius: BorderRadius.circular(28),
       boxShadow: const [BoxShadow(color: Color(0x331F8FFF), blurRadius: 24, offset: Offset(0, 10))],
     ),
-    child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Icon(Icons.account_balance_wallet_rounded, color: Colors.white, size: 34),
-      SizedBox(height: 14),
-      Text('شحن حسابك', style: TextStyle(color: Colors.white, fontSize: 25, fontWeight: FontWeight.w900)),
-      SizedBox(height: 5),
-      Text('اشترِ النقاط عبر Google Play، أو استخدم طرق الدفع الأخرى المتاحة.', style: TextStyle(color: Colors.white70, fontSize: 12)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Icon(Icons.account_balance_wallet_rounded, color: Colors.white, size: 34),
+      const SizedBox(height: 14),
+      const Text('شحن حسابك', style: TextStyle(color: Colors.white, fontSize: 25, fontWeight: FontWeight.w900)),
+      const SizedBox(height: 5),
+      Text(AppConfig.isPlayBuild ? 'اشترِ النقاط واشتراكات VIP عبر Google Play.' : 'اشترِ النقاط عبر Google Play، أو استخدم طرق الدفع الأخرى المتاحة.', style: const TextStyle(color: Colors.white70, fontSize: 12)),
     ]),
   );
 
@@ -519,10 +532,92 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
           onPressed: () => _showVipDetails(plan),
           icon: const Icon(Icons.info_outline_rounded, color: AppColors.purple),
         ),
-        FilledButton(
-          onPressed: submitting ? null : () => _buyVipGooglePlay(plan),
-          child: const Text('اشترك عبر Google Play'),
-        ),
+        Column(mainAxisSize: MainAxisSize.min, children: [
+          FilledButton(
+            onPressed: submitting ? null : () => _buyVipGooglePlay(plan),
+            child: const Text('اشترك عبر Google Play'),
+          ),
+          if (paymentMethods.isNotEmpty)
+            TextButton(
+              onPressed: submitting ? null : () => _startPayment(type: 'vip', itemId: key, name: name, priceCents: cents, currency: '${plan['currency'] ?? vip['currency'] ?? 'USD'}', planKey: key),
+              child: const Text('طرق أخرى'),
+            ),
+        ]),
+      ]),
+    );
+  }
+
+  /// v1.7: the VIP discounts won on the wheels. In the Google Play build a discount is paid with the discounted
+  /// Google Play product the team mapped to the plan; elsewhere it lowers the price of a manual VIP request.
+  List<Widget> _discountCards() {
+    if (discounts.isEmpty) return const [];
+    final out = <Widget>[_sectionTitle('🏷️ خصوماتك على VIP', '${discounts.length}'), const SizedBox(height: 10)];
+    for (final d in discounts) {
+      final pct = (d['discountPct'] as num?)?.toInt() ?? 0;
+      final until = DateTime.tryParse('${d['expiresAt'] ?? ''}')?.toLocal();
+      final plans = d['plans'] is List ? (d['plans'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : <Map<String, dynamic>>[];
+      out.add(Container(
+        key: Key('discount-${d['id']}'),
+        margin: const EdgeInsets.only(bottom: 11),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppColors.warning.withValues(alpha: .6))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const Text('🏷️', style: TextStyle(fontSize: 22)),
+            const SizedBox(width: 8),
+            Expanded(child: Text('${d['label'] ?? 'خصم VIP'}', style: const TextStyle(fontWeight: FontWeight.w900))),
+            _Tag(text: '-$pct%'),
+          ]),
+          if (until != null) ...[
+            const SizedBox(height: 4),
+            Text('صالح حتى ${until.day.toString().padLeft(2, '0')}/${until.month.toString().padLeft(2, '0')}/${until.year}', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          ],
+          for (final p in plans) _discountPlanRow(d, p),
+        ]),
+      ));
+    }
+    out.add(const SizedBox(height: 8));
+    return out;
+  }
+
+  Widget _discountPlanRow(Map<String, dynamic> d, Map<String, dynamic> p) {
+    final key = '${p['key'] ?? ''}';
+    Map<String, dynamic> plan = {'key': key, 'name': key};
+    for (final x in vipPlans) {
+      if (x is Map && '${x['key']}' == key) { plan = Map<String, dynamic>.from(x); break; }
+    }
+    final price = (p['priceCents'] as num?)?.toInt() ?? 0;
+    final discounted = (p['discountedPriceCents'] as num?)?.toInt() ?? price;
+    final currency = '${plan['currency'] ?? vip['currency'] ?? 'USD'}';
+    final playProduct = '${p['playProductId'] ?? ''}'.trim();
+    Widget action;
+    if (AppConfig.isPlayBuild) {
+      action = playProduct.isEmpty
+          ? const Text('غير متاح عبر Google Play بعد', style: TextStyle(color: AppColors.textMuted, fontSize: 11.5))
+          : FilledButton(
+              onPressed: submitting ? null : () => _buyVipGooglePlay(plan, discountProductId: playProduct, discountRewardId: '${d['id']}'),
+              child: const Text('اشترك بالخصم'),
+            );
+    } else {
+      action = paymentMethods.isEmpty
+          ? const Text('لا توجد طرق دفع متاحة حالياً.', style: TextStyle(color: AppColors.textMuted, fontSize: 11.5))
+          : FilledButton(
+              onPressed: submitting ? null : () => _startPayment(type: 'vip', itemId: key, name: '${plan['name'] ?? key}', priceCents: discounted, currency: currency, planKey: key, discountRewardId: '${d['id']}'),
+              child: const Text('استخدم الخصم'),
+            );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${plan['name'] ?? key}', style: const TextStyle(fontWeight: FontWeight.w800)),
+          Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('${(price / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.textMuted, decoration: TextDecoration.lineThrough, fontSize: 11)),
+            Text('${(discounted / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w900)),
+          ]),
+        ])),
+        const SizedBox(width: 8),
+        Flexible(child: action),
       ]),
     );
   }
@@ -560,13 +655,14 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
             icon: const Icon(Icons.shop_rounded, size: 17),
             label: const Text('Google Play'),
           ),
-          TextButton(
-            onPressed: submitting ? null : () => _startPayment(
-              type: 'package', itemId: '${pkg['id']}', name: '${pkg['name'] ?? 'باقة'}',
-              priceCents: cents, currency: '${pkg['currency'] ?? 'USD'}',
+          if (paymentMethods.isNotEmpty)
+            TextButton(
+              onPressed: submitting ? null : () => _startPayment(
+                type: 'package', itemId: '${pkg['id']}', name: '${pkg['name'] ?? 'باقة'}',
+                priceCents: cents, currency: '${pkg['currency'] ?? 'USD'}',
+              ),
+              child: const Text('طرق أخرى'),
             ),
-            child: const Text('طرق أخرى'),
-          ),
         ]),
       ]),
     );
@@ -579,10 +675,12 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
       borderRadius: BorderRadius.circular(20),
       border: Border.all(color: AppColors.border),
     ),
-    child: const Row(children: [
-      Icon(Icons.verified_user_rounded, color: AppColors.success),
-      SizedBox(width: 10),
-      Expanded(child: Text('عمليات Google Play تُتحقق من الخادم قبل إضافة النقاط. طرق الدفع اليدوية تبقى معلّقة حتى مراجعتها من الإدارة.', style: TextStyle(color: AppColors.textMuted, fontSize: 12))),
+    child: Row(children: [
+      const Icon(Icons.verified_user_rounded, color: AppColors.success),
+      const SizedBox(width: 10),
+      Expanded(child: Text(AppConfig.isPlayBuild
+          ? 'عمليات Google Play تُتحقق من الخادم قبل إضافة النقاط أو تفعيل VIP.'
+          : 'عمليات Google Play تُتحقق من الخادم قبل إضافة النقاط. طرق الدفع اليدوية تبقى معلّقة حتى مراجعتها من الإدارة.', style: const TextStyle(color: AppColors.textMuted, fontSize: 12))),
     ]),
   );
 }

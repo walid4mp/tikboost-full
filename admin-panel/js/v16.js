@@ -446,6 +446,7 @@
         <div class="grid-3"><label>نقاط إضافية لكل مهمة<input data-f="bonusPerTask" type="number" min="0" value="${p.bonusPerTask}"></label><label>الأيقونة<input data-f="icon" value="${e(p.icon || '👑')}"></label><label>اللون<input data-f="color" type="color" value="${e(p.color || '#F5B300')}"></label></div>
         <div class="grid-3"><label>الترتيب<input data-f="sortOrder" type="number" value="${p.sortOrder}"></label><label>خصم %<input data-f="discountPct" type="number" min="0" max="90" value="${p.discountPct || 0}"></label><label>شارة العرض<input data-f="badge" value="${e(p.badge || '')}"></label></div>
         <label>المزايا (سطر لكل ميزة)<textarea data-f="perks" rows="2">${e((p.perks || []).join('\n'))}</textarea></label>
+        <label>منتجات Google Play المخفّضة لجوائز «خصم VIP» (سطر لكل خصم: النسبة=معرّف المنتج، مثال 20=vip_month_20off)<textarea data-f="discountProducts" rows="2" dir="ltr">${e(Object.keys(p.discountProducts || {}).map((k) => `${k}=${p.discountProducts[k]}`).join('\n'))}</textarea></label>
         <div class="btn-row"><label class="v16-check"><input type="checkbox" data-f="enabled" ${p.enabled !== false ? 'checked' : ''}> مفعّلة</label><button type="button" class="act danger" data-del="${i}">حذف</button></div></div>`;
       let plans = (v.plans || []).slice();
       const draw = () => {
@@ -462,7 +463,15 @@
       };
       const readPlans = () => $$('.v16-plan', root).map((card) => {
         const o = {};
-        $$('[data-f]', card).forEach((el) => { const f = el.dataset.f; o[f] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : f === 'perks' ? el.value.split('\n').map((x) => x.trim()).filter(Boolean) : el.value.trim(); });
+        $$('[data-f]', card).forEach((el) => {
+          const f = el.dataset.f;
+          if (f === 'discountProducts') {
+            // "20=vip_month_20off" per line -> { "20": "vip_month_20off" } (the server validates the % and the product id)
+            o[f] = {}; el.value.split('\n').map((x) => x.trim()).filter(Boolean).forEach((line) => { const [k, v] = line.split('=').map((x) => (x || '').trim()); if (k && v) o[f][k] = v; });
+            return;
+          }
+          o[f] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : f === 'perks' ? el.value.split('\n').map((x) => x.trim()).filter(Boolean) : el.value.trim();
+        });
         return o;
       });
       draw();

@@ -477,7 +477,13 @@ class AuthProvider extends ChangeNotifier {
     );
   }
 
-  Future logout() async {
+  /// One sign-out at a time: taps made while it runs join it instead of sending more requests
+  /// (production logs showed a burst of identical /auth/logout calls from one phone).
+  Future<void>? _logoutInFlight;
+
+  Future logout() => _logoutInFlight ??= _logout().whenComplete(() => _logoutInFlight = null);
+
+  Future<void> _logout() async {
     try { await PushNotificationService.instance.unregisterToken(); } catch (_) {}
     final rt = await ApiClient.instance.readRefreshToken();
     try {

@@ -16,6 +16,7 @@ import 'screens/admin_screen.dart';
 import 'screens/change_password_screen.dart';
 import 'screens/delete_account_screen.dart';
 import 'screens/referral_wheel_screen.dart';
+import 'screens/my_rewards_screen.dart';
 import 'screens/verify_email_screen.dart';
 import 'screens/contact_screen.dart';
 import 'screens/missions_screen.dart';
@@ -336,6 +337,7 @@ class _TikbozAppState extends ConsumerState<TikbozApp> with WidgetsBindingObserv
         GoRoute(path: '/leaderboard', builder: (_, __) => const LeaderboardScreen()),
         GoRoute(path: '/contact', builder: (_, __) => const ContactScreen()),
         GoRoute(path: '/wheel', builder: (_, __) => const LuckyWheelScreen()),
+        GoRoute(path: '/my-rewards', builder: (_, __) => const MyRewardsScreen()),
         GoRoute(path: '/missions', builder: (_, __) => const MissionsScreen()),
         GoRoute(path: '/admin', builder: (_, __) => const AdminScreen()),
       ],

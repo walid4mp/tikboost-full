@@ -1,8 +1,25 @@
 const r = require('express').Router();
 const c = require('../controllers/wheelAdmin.controller');
+const v17 = require('../controllers/wheelAdminV17.controller');
 
 // Mounted at /api/admin/wheels  (auth + role + permission 'wheels' are enforced by admin.routes.js)
 r.get('/overview', c.overview);
+
+// ---- v1.7 Wheel Management (both wheels: :wheel = main | lucky | referral). Registered first, so these handle
+// /referral/prizes too (the v1.5 referral prize handlers below stay for reference only).
+r.get('/plans', v17.plans);
+r.get('/participants', v17.participants);
+r.get('/winners', v17.winners);
+r.get('/winners/export.csv', v17.winnersExport);
+r.get('/users/:id/summary', v17.userSummary);
+r.post('/users/:id/grant', v17.userGrant);
+r.post('/rewards/:id/action', v17.rewardAction);
+r.get('/:wheel(main|lucky|referral)/prizes', v17.prizesList);
+r.post('/:wheel(main|lucky|referral)/prizes', v17.prizeCreate);
+r.put('/:wheel(main|lucky|referral)/prizes/:id', v17.prizeUpdate);
+r.post('/:wheel(main|lucky|referral)/prizes/:id/toggle', v17.prizeToggle);
+r.delete('/:wheel(main|lucky|referral)/prizes/:id', v17.prizeDelete);
+r.put('/:wheel(main|lucky|referral)/odds', v17.oddsSave);
 
 r.get('/main/config', c.mainGetConfig);
 r.put('/main/config', c.mainPutConfig);
