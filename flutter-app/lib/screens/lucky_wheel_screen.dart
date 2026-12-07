@@ -422,7 +422,8 @@ class _Counter extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 18, color: const Color(0xffffd166)),
         const SizedBox(width: 7),
-        Text('$value ${tr(label)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+        // wraps instead of overflowing with large system fonts
+        Flexible(child: Text('$value ${tr(label)}', style: const TextStyle(fontWeight: FontWeight.w800))),
       ]),
     );
   }

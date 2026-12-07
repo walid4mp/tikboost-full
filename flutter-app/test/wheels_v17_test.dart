@@ -249,8 +249,8 @@ void main() {
       await settleFrames(t, frames: 5);
       expect(find.byType(PrizeWheel), findsOneWidget);
       expect(find.text('3 محاولات متبقية'), findsOneWidget, reason: '1 play of the period + 2 participations');
-      expect(find.text('جوائز العجلة'), findsOneWidget);
-      await t.scrollUntilVisible(find.byKey(const Key('luckySpinButton')), 200);
+      await t.ensureVisible(find.byKey(const Key('luckySpinButton')));
+      await t.pump();
       await t.tap(find.byKey(const Key('luckySpinButton')));
       await settleFrames(t);
       expect(find.text('مبروك! VIP مفعّل'), findsOneWidget);
@@ -264,6 +264,8 @@ void main() {
       await t.tap(find.byKey(const Key('wheelResultContinue')));
       await settleFrames(t, frames: 5);
       expect(find.text('2 محاولات متبقية'), findsOneWidget, reason: 'the counters follow the server');
+      await t.scrollUntilVisible(find.text('جوائز العجلة'), 200);
+      expect(find.text('جوائز العجلة'), findsOneWidget);
       await closeTree(t);
     });
 
@@ -275,7 +277,8 @@ void main() {
       });
       await t.pumpWidget(app(const LuckyWheelScreen()));
       await settleFrames(t, frames: 5);
-      await t.scrollUntilVisible(find.byKey(const Key('luckySpinButton')), 200);
+      await t.ensureVisible(find.byKey(const Key('luckySpinButton')));
+      await t.pump();
       await t.tap(find.byKey(const Key('luckySpinButton')));
       await settleFrames(t, frames: 30);
       expect(find.byKey(const Key('wheelResultTitle')), findsNothing);
@@ -322,21 +325,23 @@ void main() {
       await t.pumpWidget(app(const ReferralWheelScreen()));
       await settleFrames(t, frames: 5);
       expect(find.byType(PrizeWheel), findsOneWidget);
-      await t.scrollUntilVisible(find.byKey(const Key('referralNextLevel')), 200);
-      expect(find.text('تحتاج 8 إحالة مؤهلة أخرى للحصول على 5 مشاركة'), findsOneWidget);
-      await t.scrollUntilVisible(find.byKey(const Key('referralLevels')), 200);
-      expect(find.text('عند 10 إحالة مؤهلة: 3 مشاركة'), findsOneWidget);
-      await t.scrollUntilVisible(find.byKey(const Key('referralSpinButton')), -200);
+      final wheel = t.state<PrizeWheelState>(find.byType(PrizeWheel));
+      await t.ensureVisible(find.byKey(const Key('referralSpinButton')));
+      await t.pump();
       await t.tap(find.byKey(const Key('referralSpinButton')));
       await settleFrames(t);
       expect(find.text('هذه المرة لم تربح'), findsOneWidget);
       final post = server.calls.singleWhere((c) => c.method == 'POST');
       expect(Map<String, dynamic>.from(post.data as Map).keys.toSet(), {'requestId'});
-      expect(t.state<PrizeWheelState>(find.byType(PrizeWheel)).indexUnderPointer, 2);
+      expect(wheel.indexUnderPointer, 2, reason: 'stopped on the segment the server returned');
       await t.tap(find.byKey(const Key('wheelResultContinue')));
       await settleFrames(t, frames: 5);
-      await t.scrollUntilVisible(find.byKey(const Key('statSpins')), -200);
+      await t.ensureVisible(find.byKey(const Key('statSpins')));
       expect(find.descendant(of: find.byKey(const Key('statSpins')), matching: find.text('2')), findsOneWidget, reason: 'reloaded from the server');
+      await t.scrollUntilVisible(find.byKey(const Key('referralNextLevel')), 200);
+      expect(find.text('تحتاج 8 إحالة مؤهلة أخرى للحصول على 5 مشاركة'), findsOneWidget);
+      await t.scrollUntilVisible(find.byKey(const Key('referralLevels')), 200);
+      expect(find.text('عند 10 إحالة مؤهلة: 3 مشاركة'), findsOneWidget);
       await closeTree(t);
     });
 
@@ -369,12 +374,15 @@ void main() {
       await t.pumpWidget(app(const MyRewardsScreen()));
       await settleFrames(t, frames: 5);
       expect(find.descendant(of: find.byKey(const Key('kpiPoints')), matching: find.text('250')), findsOneWidget);
+      await t.scrollUntilVisible(find.byKey(const Key('reward-a')), 200);
       expect(find.text('VIP حتى 14/12/2026'), findsOneWidget);
       await t.scrollUntilVisible(find.byKey(const Key('useDiscount-b')), 200);
       expect(find.text('صالحة حتى 06/01/2027'), findsOneWidget);
       await t.scrollUntilVisible(find.byKey(const Key('reward-c')), 200);
       expect(find.text('بانتظار التسليم'), findsOneWidget);
       await t.scrollUntilVisible(find.byKey(const Key('filter-REFERRAL')), -200);
+      await t.ensureVisible(find.byKey(const Key('filter-REFERRAL')));
+      await t.pump();
       await t.tap(find.byKey(const Key('filter-REFERRAL')));
       await settleFrames(t, frames: 5);
       expect(server.calls.last.queryParameters['wheel'], 'REFERRAL');

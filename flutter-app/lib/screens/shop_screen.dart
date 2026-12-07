@@ -611,9 +611,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
       child: Row(children: [
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('${plan['name'] ?? key}', style: const TextStyle(fontWeight: FontWeight.w800)),
-          Row(children: [
+          Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text('${(price / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.textMuted, decoration: TextDecoration.lineThrough, fontSize: 11)),
-            const SizedBox(width: 6),
             Text('${(discounted / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w900)),
           ]),
         ])),
