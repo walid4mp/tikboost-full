@@ -42,7 +42,7 @@ function sendCsv(res, name, header, rows) {
 /* ------------------------------------------------------------ main wheel */
 
 const mainGetConfig = asyncHandler(async (_req, res) => {
-  const [config, prizes] = await Promise.all([lucky.getConfig(), prisma.wheelPrize.findMany({ where: { isActive: true } })]);
+  const [config, prizes] = await Promise.all([lucky.getConfig(), prisma.wheelPrize.findMany({ where: { isActive: true, deletedAt: null } })]);
   res.json({ success: true, config, ...config, activePrizes: prizes.length });
 });
 
@@ -106,13 +106,13 @@ const mainExport = asyncHandler(async (req, res) => {
 
 const refGetConfig = asyncHandler(async (_req, res) => {
   const config = await rw.getConfig({ fresh: true });
-  const prizes = await prisma.referralWheelPrize.count({ where: { isActive: true } });
+  const prizes = await prisma.referralWheelPrize.count({ where: { isActive: true, deletedAt: null } });
   res.json({ success: true, config, ...config, activePrizes: prizes, scheduleLabel: E.scheduleLabel(config.schedule) });
 });
 
 const refPutConfig = asyncHandler(async (req, res) => {
   if (req.body && req.body.enabled === true) {
-    const n = await prisma.referralWheelPrize.count({ where: { isActive: true } });
+    const n = await prisma.referralWheelPrize.count({ where: { isActive: true, deletedAt: null } });
     if (n === 0) throw new AppError('أضف جائزة مفعّلة واحدة على الأقل قبل تشغيل عجلة الإحالة.', 400, 'NO_PRIZES');
   }
   const { before, after } = await rw.saveConfig(req.body || {});

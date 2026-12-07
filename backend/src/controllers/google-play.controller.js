@@ -139,7 +139,20 @@ const verifyVipSubscription = asyncHandler(async (req, res) => {
   if (!productId || !planKey || !purchaseToken || purchaseToken.length > 5000) throw new AppError('بيانات اشتراك VIP ناقصة.', 400, 'VIP_PURCHASE_DATA_REQUIRED');
   const settings = await getSettings();
   const plan = (settings.vipPro?.plans || []).find(p => p.key === planKey && p.enabled !== false);
-  if (!plan || String(plan.productId || plan.key) !== productId) throw new AppError('معرّف منتج Google Play لا يطابق خطة VIP.', 400, 'VIP_PRODUCT_MISMATCH');
+  // v1.7: a VIP discount won on a wheel is bought with the discounted Google Play product the admin mapped for that %
+  const discountRewardId = req.body.discountRewardId ? String(req.body.discountRewardId) : null;
+  let discount = null;
+  if (discountRewardId && plan) {
+    discount = await prisma.wheelReward.findUnique({ where: { id: discountRewardId } });
+    if (!discount || discount.userId !== req.user.id || discount.prizeType !== 'VIP_DISCOUNT') throw new AppError('الخصم غير موجود.', 404, 'DISCOUNT_NOT_FOUND');
+    if (discount.vipPlanKey && discount.vipPlanKey !== plan.key) throw new AppError('هذا الخصم خاص بباقة VIP أخرى.', 400, 'DISCOUNT_WRONG_PLAN');
+    const mapped = plan.discountProducts ? plan.discountProducts[String(discount.discountPct)] : null;
+    if (!mapped) throw new AppError('هذا الخصم غير متاح عبر Google Play حالياً.', 400, 'DISCOUNT_NOT_ON_PLAY');
+    if (mapped !== productId) throw new AppError('معرّف منتج Google Play لا يطابق الخصم.', 400, 'VIP_PRODUCT_MISMATCH');
+  } else if (!plan || String(plan.productId || plan.key) !== productId) {
+    throw new AppError('معرّف منتج Google Play لا يطابق خطة VIP.', 400, 'VIP_PRODUCT_MISMATCH');
+  }
+  if (!plan) throw new AppError('معرّف منتج Google Play لا يطابق خطة VIP.', 400, 'VIP_PRODUCT_MISMATCH');
   const tokenHash = crypto.createHash('sha256').update(purchaseToken).digest('hex');
   const existing = await prisma.vipSubscription.findFirst({ where: { method: 'google_play', reference: tokenHash } });
   if (existing) {
@@ -159,13 +172,19 @@ const verifyVipSubscription = asyncHandler(async (req, res) => {
     throw new AppError('اشتراك Google Play غير نشط أو منتهي. لم يتم تفعيل VIP.', 400, 'VIP_SUBSCRIPTION_INACTIVE');
   }
   const start = new Date();
+  // v1.7: never shorten VIP that is already longer (e.g. days won on a wheel)
+  const untilFor = async (tx) => {
+    const u = await tx.user.findUnique({ where: { id: req.user.id }, select: { vipProUntil: true } });
+    return u && u.vipProUntil && new Date(u.vipProUntil) > expiry ? new Date(u.vipProUntil) : expiry;
+  };
   const subscription = await prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${tokenHash}))`;
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${req.user.id} FOR UPDATE`;
     const raced = await tx.vipSubscription.findFirst({ where: { method: 'google_play', reference: tokenHash } });
     if (raced) {
       if (raced.userId !== req.user.id) throw new AppError('تم استخدام هذا الاشتراك لحساب آخر.', 409, 'VIP_PURCHASE_ALREADY_CLAIMED');
       const updated = await tx.vipSubscription.update({ where: { id: raced.id }, data: { status: 'ACTIVE', startsAt: raced.startsAt || start, expiresAt: expiry, notes: JSON.stringify({ productId, orderId: receipt.latestOrderId || null, subscriptionState: receipt.subscriptionState }) } });
-      await tx.user.update({ where: { id: req.user.id }, data: { vipProUntil: expiry, vipPlanKey: plan.key } });
+      await tx.user.update({ where: { id: req.user.id }, data: { vipProUntil: await untilFor(tx), vipPlanKey: plan.key } });
       return updated;
     }
     const row = await tx.vipSubscription.create({ data: {
@@ -173,7 +192,12 @@ const verifyVipSubscription = asyncHandler(async (req, res) => {
       status: 'ACTIVE', method: 'google_play', reference: tokenHash, planKey: plan.key, kind: 'PLAY',
       startsAt: start, expiresAt: expiry, notes: JSON.stringify({ productId, orderId: receipt.latestOrderId || null, subscriptionState: receipt.subscriptionState }),
     }});
-    await tx.user.update({ where: { id: req.user.id }, data: { vipProUntil: expiry, vipPlanKey: plan.key } });
+    await tx.user.update({ where: { id: req.user.id }, data: { vipProUntil: await untilFor(tx), vipPlanKey: plan.key } });
+    if (discount) {
+      // paid and verified by Google: the coupon is used now (once — a second purchase cannot reuse it)
+      const used = await tx.wheelReward.updateMany({ where: { id: discount.id, status: 'ACTIVE' }, data: { status: 'USED', usedAt: new Date(), usedRef: row.id } });
+      if (used.count !== 1) throw new AppError('هذا الخصم مستخدم أو منتهي الصلاحية.', 409, 'DISCOUNT_NOT_ACTIVE');
+    }
     return row;
   });
   // Acknowledge the subscription after server verification and entitlement grant.

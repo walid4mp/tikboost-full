@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
 const { AppError } = require('../utils/errors');
+const { assertManualPaymentAllowed } = require('../utils/clientChannel');
 const { asyncHandler } = require('../utils/helpers');
 const { getSettings } = require('../services/appSettings.service');
 
@@ -18,7 +19,8 @@ const purchase = asyncHandler(async (req, res) => {
   const { packageId, method, reference, transactionId, receiptImageData } = req.body;
   const selectedMethod = String(method || '').trim().toLowerCase();
   const settings = await getSettings();
-  if (settings.payments?.playBillingOnly) throw new AppError('اشترِ النقاط عبر Google Play داخل التطبيق.', 403, 'PLAY_BILLING_ONLY');
+  // v1.7: the Google Play build never sells points with a manual method (Play payments policy)
+  assertManualPaymentAllowed(req, settings, 'اشترِ النقاط عبر Google Play داخل التطبيق.');
   const paymentMethod = (settings.payments?.methods || []).find((item) => item.key === selectedMethod && item.enabled !== false);
   if (!paymentMethod) throw new AppError('طريقة الدفع غير متاحة حالياً. اختر طريقة دفع مفعلة.', 400, 'PAYMENT_METHOD_DISABLED');
   const pkg = await prisma.pointPackage.findUnique({ where: { id: packageId } });

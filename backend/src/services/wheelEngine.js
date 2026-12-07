@@ -268,12 +268,28 @@ function normalizeReferralConfig(input, previous = {}) {
       periodStart: iso(lb.periodStart, 'periodStart'),
       periodEnd: iso(lb.periodEnd, 'periodEnd'),
     },
+    showOdds: bool(src.showOdds, true),
+    participation: (() => {
+      // An older admin screen that only changes "required invites" becomes a single repeating level.
+      let partSrc = src.participation;
+      if (input && input.participation === undefined && input.requiredInvites !== undefined
+        && Number(input.requiredInvites) !== Number(previous.requiredInvites)) {
+        partSrc = { ...(previous.participation || {}), levels: [{ referrals: input.requiredInvites, spins: 1 }] };
+      }
+      const part = normalizeParticipation(partSrc, src.requiredInvites);
+      // the epoch is server-owned: a new one starts whenever the rules change (old conversions stay in history)
+      const prevPart = previous.participation;
+      part.epoch = prevPart ? (participationChanged(prevPart, part) ? (prevPart.epoch || 1) + 1 : (prevPart.epoch || 1)) : 1;
+      return part;
+    })(),
     rankPrizes: (Array.isArray(src.rankPrizes) ? src.rankPrizes : []).slice(0, 100).map((r) => ({
       rank: int(r.rank, 1, 1, 100),
       points: String(Math.max(0, Math.floor(Number(r.points) || 0))),
       label: String(r.label || '').slice(0, 80),
     })),
   };
+  // v1.7: the legacy single "required invites" field always mirrors the first level (older admin panels / apps)
+  cfg.requiredInvites = cfg.participation.levels[0].referrals;
   if (cfg.startsAt && cfg.endsAt && Date.parse(cfg.endsAt) <= Date.parse(cfg.startsAt)) throw new Error('نهاية الفعالية يجب أن تكون بعد بدايتها');
   if (cfg.leaderboard.periodStart && cfg.leaderboard.periodEnd && Date.parse(cfg.leaderboard.periodEnd) <= Date.parse(cfg.leaderboard.periodStart)) throw new Error('نهاية المسابقة يجب أن تكون بعد بدايتها');
   if (type === 'CUSTOM' && !cfg.schedule.anchorAt && !cfg.schedule.customTimes.length) throw new Error('أضف موعداً مخصصاً واحداً على الأقل');
@@ -282,8 +298,148 @@ function normalizeReferralConfig(input, previous = {}) {
   return cfg;
 }
 
+/* ================================================================== v1.7: prize types, availability, odds, levels */
+
+const PRIZE_TYPES = ['POINTS', 'BONUS_POINTS', 'VIP_DAYS', 'VIP_DISCOUNT', 'VIP_UPGRADE', 'CUSTOM', 'NOTHING'];
+const LEGACY_TYPES = ['POINTS', 'GIFT', 'NOTHING']; // what apps before 1.7 understand
+const VIP_POLICIES = ['ADD_TO_END', 'EXTEND_CURRENT', 'UPGRADE_PLAN', 'CONVERT_TO_POINTS'];
+const AUDIENCES = ['ALL', 'VIP', 'NON_VIP', 'SELECTED'];
+const POINT_TYPES = ['POINTS', 'BONUS_POINTS'];
+const VIP_TYPES = ['VIP_DAYS', 'VIP_UPGRADE'];
+
+/** Canonical type of a prize row (GIFT from older versions = CUSTOM). */
+function prizeType(p) {
+  const t = String((p && p.type) || 'POINTS').toUpperCase();
+  if (t === 'GIFT') return 'CUSTOM';
+  return PRIZE_TYPES.includes(t) ? t : 'POINTS';
+}
+
+/**
+ * Why a prize cannot be won by this user right now (null = it can).
+ * ctx = { nowMs, isVip, userId, userWins (times this user won it), userIsWinner }
+ */
+function prizeUnavailableReason(p, ctx) {
+  if (!p || p.isActive === false || p.deletedAt) return 'INACTIVE';
+  if (positiveWeight(p) === 0) return 'NO_CHANCE';
+  const now = ctx.nowMs;
+  const start = toMs(p.startsAt); const end = toMs(p.endsAt);
+  if (start != null && now < start) return 'NOT_STARTED';
+  if (end != null && now >= end) return 'ENDED';
+  const audience = AUDIENCES.includes(p.audience) ? p.audience : 'ALL';
+  if (audience === 'VIP' && !ctx.isVip) return 'AUDIENCE';
+  if (audience === 'NON_VIP' && ctx.isVip) return 'AUDIENCE';
+  if (audience === 'SELECTED') {
+    const ids = Array.isArray(p.targetUserIds) ? p.targetUserIds.map(String) : [];
+    if (!ids.includes(String(ctx.userId))) return 'AUDIENCE';
+  }
+  if (p.stockTotal != null && Number(p.stockUsed || 0) >= Number(p.stockTotal)) return 'OUT_OF_STOCK';
+  if (p.maxWinners != null && Number(p.winnersCount || 0) >= Number(p.maxWinners) && !ctx.userIsWinner) return 'MAX_WINNERS';
+  if (p.maxWinsPerUser != null && Number(ctx.userWins || 0) >= Number(p.maxWinsPerUser)) return 'USER_LIMIT';
+  return null;
+}
+
+/** Basis points (1/100 %) from a percentage with at most 2 decimals; null when invalid. */
+function pctToBasisPoints(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
+  const bp = Math.round(n * 100);
+  if (Math.abs(bp - n * 100) > 1e-6) return null; // more than 2 decimals
+  return bp;
+}
+
+/**
+ * Validates the admin odds table. items = [{id, chancePct}] for EVERY active prize of the wheel.
+ * The active prizes must add up to exactly 100 %. Returns Map(id -> weight in basis points). Throws Error(message).
+ */
+function validateOdds(items, activeIds) {
+  if (!Array.isArray(items) || !items.length) throw new Error('أرسل نسبة كل جائزة مفعّلة.');
+  const seen = new Map();
+  for (const it of items) {
+    const id = String((it && it.id) || '');
+    if (!id) throw new Error('معرّف جائزة ناقص.');
+    if (seen.has(id)) throw new Error('جائزة مكررة في الجدول.');
+    const bp = pctToBasisPoints(it.chancePct);
+    if (bp == null) throw new Error('كل نسبة يجب أن تكون بين 0 و100 وبرقمين عشريين كحد أقصى.');
+    seen.set(id, bp);
+  }
+  const act = [...new Set((activeIds || []).map(String))];
+  const missing = act.filter((id) => !seen.has(id));
+  if (missing.length) throw new Error('يجب إدخال نسبة لكل جائزة مفعّلة.');
+  const unknown = [...seen.keys()].filter((id) => !act.includes(id));
+  if (unknown.length) throw new Error('الجدول يحتوي جائزة غير مفعّلة أو غير موجودة.');
+  const total = act.reduce((sum, id) => sum + seen.get(id), 0);
+  if (total !== 10000) throw new Error(`مجموع نسب الجوائز المفعّلة يجب أن يساوي 100% (المجموع الحالي ${(total / 100).toFixed(2)}%).`);
+  if (!act.some((id) => seen.get(id) > 0)) throw new Error('يجب أن تكون لجائزة واحدة على الأقل نسبة أكبر من صفر.');
+  return seen;
+}
+
+/* ------------------------------------------------------------------ referral participation levels */
+
+/** Admin rules: N qualified referrals => M participations, levels in a cycle, optional repeat. */
+function normalizeParticipation(input, legacyRequired) {
+  const src = input && typeof input === 'object' ? input : {};
+  const int = (v, d, lo, hi) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  const fallback = [{ referrals: Math.max(1, Math.floor(Number(legacyRequired) || 3)), spins: 1 }];
+  let levels = Array.isArray(src.levels) && src.levels.length ? src.levels : fallback;
+  levels = levels.slice(0, 20).map((l) => ({ referrals: int(l && l.referrals, 0, 0, 1000000), spins: int(l && l.spins, 0, 0, 1000) }));
+  if (levels.some((l) => l.referrals < 1)) throw new Error('عدد الإحالات في كل مستوى يجب أن يكون 1 أو أكثر.');
+  if (levels.some((l) => l.spins < 1)) throw new Error('عدد المشاركات في كل مستوى يجب أن يكون 1 أو أكثر.');
+  levels.sort((a, b) => a.referrals - b.referrals);
+  for (let i = 1; i < levels.length; i += 1) if (levels[i].referrals === levels[i - 1].referrals) throw new Error('مستويان بنفس عدد الإحالات.');
+  let countFrom = null;
+  if (src.countFrom != null && src.countFrom !== '') {
+    const t = Date.parse(src.countFrom);
+    if (!Number.isFinite(t)) throw new Error('countFrom: تاريخ غير صالح');
+    countFrom = new Date(t).toISOString();
+  }
+  return {
+    levels,
+    repeat: typeof src.repeat === 'boolean' ? src.repeat : true,
+    countFrom,
+    keepUnusedSpins: typeof src.keepUnusedSpins === 'boolean' ? src.keepUnusedSpins : true,
+    unusedSpinsValidDays: int(src.unusedSpinsValidDays, 7, 1, 365),
+    epoch: int(src.epoch, 1, 1, 1000000),
+  };
+}
+
+/** True when two participation rules give different results (=> a new epoch must start). */
+function participationChanged(a, b) {
+  if (!a || !b) return true;
+  return JSON.stringify(a.levels) !== JSON.stringify(b.levels) || a.repeat !== b.repeat || (a.countFrom || null) !== (b.countFrom || null);
+}
+
+/**
+ * Pure accounting of referral levels.
+ *   rules     = normalizeParticipation(...)
+ *   available = counted referrals not yet converted into participations (>= 0)
+ *   last      = last converted level in the current epoch {cycle, level} or null
+ * Returns { grants:[{cycle, level, spins, referralsUsed}], remaining, next:{cycle, level, increment, spins, threshold}|null }
+ * `next` = the level to reach after the grants (null when the rules are exhausted, i.e. no repeat and all levels done).
+ */
+function referralConversions(rules, available, last) {
+  const levels = rules.levels;
+  let cycle = 0; let level = 0;
+  if (last) { level = last.level + 1; cycle = last.cycle; if (level >= levels.length) { level = 0; cycle += 1; } }
+  const exhausted = () => !rules.repeat && cycle >= 1;
+  const inc = (j) => levels[j].referrals - (j > 0 ? levels[j - 1].referrals : 0);
+  let rem = Math.max(0, Math.floor(Number(available) || 0));
+  const grants = [];
+  while (!exhausted() && rem >= inc(level) && grants.length < 10000) {
+    grants.push({ cycle, level, spins: levels[level].spins, referralsUsed: inc(level) });
+    rem -= inc(level);
+    level += 1;
+    if (level >= levels.length) { level = 0; cycle += 1; }
+  }
+  const next = exhausted() ? null : { cycle, level, increment: inc(level), spins: levels[level].spins, threshold: levels[level].referrals };
+  return { grants, remaining: rem, next };
+}
+
 module.exports = {
   chancePcts, pickWeighted, inviteAccounting,
   isValidTimeZone, zonedToUtc, zonedParts, occurrencesBetween, scheduleState, scheduleLabel,
   normalizeReferralConfig, SCHEDULE_TYPES,
+  // v1.7
+  PRIZE_TYPES, LEGACY_TYPES, VIP_POLICIES, AUDIENCES, POINT_TYPES, VIP_TYPES,
+  prizeType, prizeUnavailableReason, pctToBasisPoints, validateOdds,
+  normalizeParticipation, participationChanged, referralConversions, positiveWeight,
 };

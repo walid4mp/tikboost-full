@@ -1,5 +1,6 @@
 const prisma = require('../config/db');
 const { AppError } = require('../utils/errors');
+const { assertManualPaymentAllowed } = require('../utils/clientChannel');
 const { asyncHandler } = require('../utils/helpers');
 const { normalizeCountryCode } = require('../utils/audience');
 const { getSettings } = require('../services/appSettings.service');
@@ -161,6 +162,8 @@ const listPersonalized = asyncHandler(async (req, res) => {
 });
 
 const purchase = asyncHandler(async (req, res) => {
+  // v1.7: offers are paid with a manual method -> never from the Google Play build (Play payments policy)
+  assertManualPaymentAllowed(req, await getSettings(), 'هذا العرض غير متاح للشراء داخل نسخة Google Play.');
   const offer = await prisma.offer.findUnique({ where: { id: req.params.id } });
   if (!offer) throw new AppError('Offer not found', 404);
   const user = await prisma.user.findUnique({ where: { id: req.user.id } });

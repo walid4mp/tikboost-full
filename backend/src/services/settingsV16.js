@@ -271,6 +271,17 @@ function normalizeVipPlanExtras(plan) {
     discountPct: int(p.discountPct, 0, 90, 0),
     offerEndsAt: isoOrNull(p.offerEndsAt),
     description: str(p.description, '', 300),
+    // v1.7: Google Play product to sell this plan with a wheel discount, per discount % (created in Play Console)
+    discountProducts: (() => {
+      const src = p.discountProducts && typeof p.discountProducts === 'object' ? p.discountProducts : {};
+      const out = {};
+      Object.keys(src).slice(0, 20).forEach((k) => {
+        const pct = Number(k);
+        const id = String(src[k] || '').trim();
+        if (Number.isInteger(pct) && pct >= 1 && pct <= 90 && /^[a-z0-9][a-z0-9._]{0,99}$/.test(id)) out[String(pct)] = id;
+      });
+      return out;
+    })(),
   };
 }
 
