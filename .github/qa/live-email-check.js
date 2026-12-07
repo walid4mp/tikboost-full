@@ -11,7 +11,7 @@
  * Codes and passwords are never printed (the repository is public); only PASS / FAIL, timings and subjects.
  */
 const API = (process.env.TIKBOZ_API || 'https://tikboost-api-v2.onrender.com/api').replace(/\/+$/, '');
-const MAILTM = 'https://api.mail.tm';
+const MAIL_PROVIDERS = ['https://api.mail.tm', 'https://api.mail.gw']; // same API (throw-away inboxes)
 const results = [];
 const t0 = Date.now();
 const step = (name, ok, info = '') => { results.push({ name, ok, info }); console.log(`${ok ? 'PASS' : 'FAIL'} | ${name}${info ? ` | ${info}` : ''}`); };
@@ -25,31 +25,40 @@ async function json(url, { method = 'GET', body, token, headers = {} } = {}) {
   return { status: res.status, data };
 }
 
+// API Platform answers either a plain array (Accept: application/json) or a hydra collection.
+const members = (data) => (Array.isArray(data) ? data : (data && (data['hydra:member'] || data.member)) || []);
+
 async function mailbox() {
-  const domains = await json(`${MAILTM}/domains`);
-  const list = (domains.data && (domains.data['hydra:member'] || domains.data.member)) || [];
-  const domain = list.find((d) => d.isActive !== false);
-  if (!domain) throw new Error('mail.tm: no domain available');
-  const address = `tikboz-qa-${rnd(10)}@${domain.domain}`;
-  const password = `Qa-${rnd(16)}!`;
-  const acc = await json(`${MAILTM}/accounts`, { method: 'POST', body: { address, password } });
-  if (acc.status >= 300) throw new Error(`mail.tm account: HTTP ${acc.status}`);
-  const tok = await json(`${MAILTM}/token`, { method: 'POST', body: { address, password } });
-  if (!tok.data || !tok.data.token) throw new Error('mail.tm token failed');
-  return { address, token: tok.data.token };
+  const errors = [];
+  for (const base of MAIL_PROVIDERS) {
+    try {
+      const domains = await json(`${base}/domains`);
+      const domain = members(domains.data).find((d) => d && d.domain && d.isActive !== false);
+      if (!domain) { errors.push(`${base}: domains HTTP ${domains.status}`); continue; }
+      const address = `tikboz-qa-${rnd(10)}@${domain.domain}`;
+      const password = `Qa-${rnd(16)}!`;
+      const acc = await json(`${base}/accounts`, { method: 'POST', body: { address, password } });
+      if (acc.status >= 300) { errors.push(`${base}: account HTTP ${acc.status}`); continue; }
+      const tok = await json(`${base}/token`, { method: 'POST', body: { address, password } });
+      if (!tok.data || !tok.data.token) { errors.push(`${base}: token HTTP ${tok.status}`); continue; }
+      return { base, address, token: tok.data.token };
+    } catch (e) { errors.push(`${base}: ${e.message}`); }
+  }
+  throw new Error(`no throw-away inbox available (${errors.join(' | ')})`);
 }
 
 /** Waits for a NEW message whose subject matches, returns { code, subject, from, seconds }. */
 async function waitForCode(box, subjectRe, seen, timeoutMs = 240000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    const r = await json(`${MAILTM}/messages`, { token: box.token });
-    const items = (r.data && (r.data['hydra:member'] || r.data.member)) || [];
+    const r = await json(`${box.base}/messages`, { token: box.token });
+    const items = members(r.data);
     for (const m of items) {
       if (seen.has(m.id) || !subjectRe.test(m.subject || '')) continue;
       seen.add(m.id);
-      const full = await json(`${MAILTM}/messages/${m.id}`, { token: box.token });
-      const text = `${(full.data && full.data.text) || ''}\n${((full.data && full.data.html) || []).join('\n')}`;
+      const full = await json(`${box.base}/messages/${m.id}`, { token: box.token });
+      const html = full.data && full.data.html;
+      const text = `${(full.data && full.data.text) || ''}\n${Array.isArray(html) ? html.join('\n') : (html || '')}`;
       const code = (text.match(/\b(\d{6})\b/) || [])[1] || null;
       return { code, subject: m.subject, from: m.from && m.from.address, seconds: Math.round((Date.now() - start) / 1000), spam: false };
     }
@@ -69,7 +78,7 @@ async function waitForCode(box, subjectRe, seen, timeoutMs = 240000) {
   step('production API is v1.6 (GET /app/state)', state.status === 200 && state.data && !!state.data.update, `HTTP ${state.status}`);
 
   const box = await mailbox();
-  step('throw-away mailbox created (mail.tm)', true, box.address.replace(/^(.{12}).*@/, '$1…@'));
+  step('throw-away mailbox created', true, `${box.base.replace('https://api.', '')} • ${box.address.replace(/^(.{12}).*@/, '$1…@')}`);
   const seen = new Set();
   const password = `Qa-${rnd(12)}A1!`;
   const newPassword = `Qa-${rnd(12)}B2!`;
