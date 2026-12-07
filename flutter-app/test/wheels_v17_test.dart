@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -94,7 +95,13 @@ Map<String, dynamic> luckyPayload({int plays = 1, int credits = 2, String state 
     };
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   setUp(() {
+    // the API client reads the saved token from the phone's secure storage before every request:
+    // answer it inside the test (no token), or the request would wait for a platform that is not there
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'), (call) async => null);
     SharedPreferences.setMockInitialValues({});
     // no audio or haptics in tests (the players are created only when a sound plays)
     SoundService.instance.enabled = false;
