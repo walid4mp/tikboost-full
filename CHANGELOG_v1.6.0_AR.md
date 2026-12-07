@@ -51,7 +51,7 @@
 | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | غير موجود | مفتاح Service Account مربوط بـ Play Console (للتحقق من مشتريات Google Play) |
 | `schema` | متغير زائد | يمكن حذفه |
 | `EMAIL_API_KEY`, `MAIL_FROM` | موجودان | يُفضّل `MAIL_FROM="TIKBOZ Security <security@whsto.com>"` مع نطاق موثّق (SPF/DKIM) في Brevo |
-| `PASSWORD_RESET_TTL_MIN` | اختياري | بين 10 و15 (الافتراضي 10) |
+| `PASSWORD_RESET_TTL_MIN` | اختياري | بين 10 و15 (بدونه تكون المدة 15 دقيقة) |
 
 ## 6) الاختبارات
 - Backend offline: 129 اختباراً (منها 49 جديدة لـ v1.6).
