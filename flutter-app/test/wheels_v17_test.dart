@@ -2,6 +2,7 @@
 // delivered prize type, the referral-wheel rules, and the three screens on a small (320x568) and a large
 // (430x932) phone. The screens talk to a stand-in HTTP adapter that answers like the server (no network).
 // A RenderFlex overflow fails a widget test by itself, so "no overflow" is checked on both sizes.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -72,6 +73,13 @@ Future<void> settleFrames(WidgetTester t, {int frames = 70}) async {
 Future<void> closeTree(WidgetTester t) async {
   await t.pumpWidget(const SizedBox());
   await t.pump(const Duration(seconds: 1));
+}
+
+/// Brings [f] on screen the way a user reaches it: scroll until it is built, then into view.
+Future<void> reach(WidgetTester t, Finder f, {double delta = 120}) async {
+  await t.scrollUntilVisible(f, delta, scrollable: find.byType(Scrollable).first);
+  await t.ensureVisible(f);
+  await t.pump();
 }
 
 Map<String, dynamic> prize(String id, String label, String type, {Object? points, int? vipDays, int? discountPct, String color = '#7C3AED', bool offer = false, num? chance}) => {
@@ -215,6 +223,31 @@ void main() {
     expect(rewardValueText({'type': 'VIP_DISCOUNT', 'discountPct': 50}), 'خصم 50%');
   });
 
+  testWidgets('a wheel taken off the screen while it turns still finishes: nothing waits for it forever', (t) async {
+    final key = GlobalKey<PrizeWheelState>();
+    Widget host() => MaterialApp(home: Scaffold(body: Center(child: PrizeWheel(key: key, segments: luckyPrizes, size: 240, onTick: (_) {}))));
+
+    await t.pumpWidget(host());
+    key.currentState!.startFree();
+    await t.pump(const Duration(milliseconds: 300));
+    var landed = false;
+    unawaited(key.currentState!.landOn(2).then((_) => landed = true));
+    await t.pump(const Duration(milliseconds: 500));
+    await t.pumpWidget(const SizedBox()); // mid-landing: the wheel is scrolled away or the screen is closed
+    await t.pump(const Duration(seconds: 5));
+    expect(landed, isTrue, reason: 'the spin goes on to show the result instead of staying "spinning"');
+
+    await t.pumpWidget(host());
+    key.currentState!.startFree();
+    await t.pump(const Duration(milliseconds: 300));
+    var stopped = false;
+    unawaited(key.currentState!.coastToStop().then((_) => stopped = true));
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 2));
+    expect(stopped, isTrue, reason: 'a failed spin also ends when the wheel is gone');
+  });
+
   for (final e in sizes.entries) {
     testWidgets('the wheel widget lands on the server\'s segment (${e.key})', (t) async {
       await useSize(t, e.value);
@@ -249,8 +282,7 @@ void main() {
       await settleFrames(t, frames: 5);
       expect(find.byType(PrizeWheel), findsOneWidget);
       expect(find.text('3 محاولات متبقية'), findsOneWidget, reason: '1 play of the period + 2 participations');
-      await t.ensureVisible(find.byKey(const Key('luckySpinButton')));
-      await t.pump();
+      await reach(t, find.byKey(const Key('luckySpinButton')));
       await t.tap(find.byKey(const Key('luckySpinButton')));
       await settleFrames(t);
       expect(find.text('مبروك! VIP مفعّل'), findsOneWidget);
@@ -277,12 +309,42 @@ void main() {
       });
       await t.pumpWidget(app(const LuckyWheelScreen()));
       await settleFrames(t, frames: 5);
-      await t.ensureVisible(find.byKey(const Key('luckySpinButton')));
-      await t.pump();
+      await reach(t, find.byKey(const Key('luckySpinButton')));
       await t.tap(find.byKey(const Key('luckySpinButton')));
       await settleFrames(t, frames: 30);
       expect(find.byKey(const Key('wheelResultTitle')), findsNothing);
       expect(find.text('استخدمت لفّاتك لهذه الفترة.'), findsWidgets);
+      await closeTree(t);
+    });
+
+    testWidgets('lucky wheel (${e.key}): scrolled away while it turns, it still stops on the server\'s prize and shows the result', (t) async {
+      await useSize(t, e.value);
+      // a full wheel (12 prizes) makes the page long enough to scroll the wheel far out of sight
+      final many = [...luckyPrizes, for (var i = 1; i <= 7; i++) prize('p-x$i', '${i * 10} نقطة', 'POINTS', points: i * 10)];
+      ApiClient.instance.dio.httpClientAdapter = FakeServer({
+        'GET /wheel/prizes': (_) => {...luckyPayload(), 'prizes': many},
+        'POST /wheel/spin': (_) => {
+              'success': true, 'replayed': false, 'confetti': false, 'source': 'DAILY',
+              'prize': many[1],
+              'reward': {'id': 'rw2', 'type': 'VIP_DAYS', 'status': 'DELIVERED', 'label': 'VIP 7 أيام', 'vipDays': 7, 'policyApplied': 'NEW', 'vipUntilAfter': '2026-12-14T10:00:00.000Z'},
+              'status': {'state': 'OPEN', 'playsRemaining': 0, 'creditsAvailable': 2, 'spinsAvailable': 2, 'extraSpinsAvailable': 0},
+            },
+      });
+      await t.pumpWidget(app(const LuckyWheelScreen()));
+      await settleFrames(t, frames: 5);
+      final button = find.byKey(const Key('luckySpinButton'));
+      await reach(t, button);
+      await t.tap(button);
+      await t.pump(const Duration(milliseconds: 400)); // turning; the server has answered
+      await t.drag(find.byType(Scrollable).first, const Offset(0, -3000)); // meanwhile the user scrolls down to the prizes
+      await settleFrames(t);
+      expect(find.text('مبروك! VIP مفعّل'), findsOneWidget, reason: 'the result is shown with the wheel out of sight');
+      await t.tap(find.byKey(const Key('wheelResultContinue')));
+      await settleFrames(t, frames: 5);
+      expect(find.text('لف الآن'), findsOneWidget, reason: 'the screen does not stay "spinning"');
+      await t.ensureVisible(find.byType(PrizeWheel));
+      await t.pump();
+      expect(t.state<PrizeWheelState>(find.byType(PrizeWheel)).indexUnderPointer, 1, reason: 'back at the wheel: it shows the prize the server chose');
       await closeTree(t);
     });
 
@@ -326,8 +388,7 @@ void main() {
       await settleFrames(t, frames: 5);
       expect(find.byType(PrizeWheel), findsOneWidget);
       final wheel = t.state<PrizeWheelState>(find.byType(PrizeWheel));
-      await t.ensureVisible(find.byKey(const Key('referralSpinButton')));
-      await t.pump();
+      await reach(t, find.byKey(const Key('referralSpinButton')));
       await t.tap(find.byKey(const Key('referralSpinButton')));
       await settleFrames(t);
       expect(find.text('هذه المرة لم تربح'), findsOneWidget);
@@ -336,12 +397,49 @@ void main() {
       expect(wheel.indexUnderPointer, 2, reason: 'stopped on the segment the server returned');
       await t.tap(find.byKey(const Key('wheelResultContinue')));
       await settleFrames(t, frames: 5);
-      await t.ensureVisible(find.byKey(const Key('statSpins')));
+      await reach(t, find.byKey(const Key('statSpins')), delta: -120);
       expect(find.descendant(of: find.byKey(const Key('statSpins')), matching: find.text('2')), findsOneWidget, reason: 'reloaded from the server');
       await t.scrollUntilVisible(find.byKey(const Key('referralNextLevel')), 200);
       expect(find.text('تحتاج 8 إحالة مؤهلة أخرى للحصول على 5 مشاركة'), findsOneWidget);
       await t.scrollUntilVisible(find.byKey(const Key('referralLevels')), 200);
       expect(find.text('عند 10 إحالة مؤهلة: 3 مشاركة'), findsOneWidget);
+      await closeTree(t);
+    });
+
+    testWidgets('referral wheel (${e.key}): scrolled away while it turns, it still stops on the server\'s prize and shows the result', (t) async {
+      await useSize(t, e.value);
+      // ten prizes with their chances make the page long enough to scroll the wheel far out of sight
+      final prizes = [for (var i = 1; i <= 9; i++) prize('r$i', '${i * 10} نقطة', 'POINTS', points: i * 10, chance: 10), prize('r10', 'حظ أوفر', 'NOTHING', chance: 10)];
+      var spins = 2;
+      ApiClient.instance.dio.httpClientAdapter = FakeServer({
+        'GET /referral-wheel': (_) => {
+              'success': true, 'enabled': true, 'config': {'title': 'عجلة الإحالات', 'showOdds': true}, 'schedule': {'state': 'OPEN', 'isOpen': true},
+              'me': {'spinsAvailable': spins, 'spinsCount': 0, 'referrals': {'qualified': 5, 'pending': 0, 'nextLevel': {'needed': 10, 'have': 5, 'missing': 5, 'spins': 3}}, 'wins': <Object>[]},
+              'prizes': prizes,
+              'participation': {'levels': [{'referrals': 3, 'spins': 1}, {'referrals': 5, 'spins': 1}, {'referrals': 10, 'spins': 3}, {'referrals': 20, 'spins': 5}], 'repeat': true},
+              'leaderboard': <String, Object>{},
+            },
+        'POST /referral-wheel/spin': (_) {
+          spins -= 1;
+          return {'success': true, 'prize': prizes[6], 'reward': {'id': 'rr1', 'type': 'POINTS', 'status': 'DELIVERED', 'label': '70 نقطة', 'points': '70'}, 'points': 70};
+        },
+      });
+      await t.pumpWidget(app(const ReferralWheelScreen()));
+      await settleFrames(t, frames: 5);
+      final button = find.byKey(const Key('referralSpinButton'));
+      await reach(t, button);
+      await t.tap(button);
+      await t.pump(const Duration(milliseconds: 400)); // turning; the server has answered
+      await t.drag(find.byType(Scrollable).first, const Offset(0, -3000)); // meanwhile the user scrolls down
+      await settleFrames(t);
+      expect(find.byKey(const Key('wheelResultTitle')), findsOneWidget, reason: 'the result is shown with the wheel out of sight');
+      expect(find.text('+70 نقطة'), findsOneWidget);
+      await t.tap(find.byKey(const Key('wheelResultContinue')));
+      await settleFrames(t, frames: 5);
+      await t.ensureVisible(find.byType(PrizeWheel));
+      await t.pump();
+      expect(t.state<PrizeWheelState>(find.byType(PrizeWheel)).indexUnderPointer, 6, reason: 'back at the wheel: it shows the prize the server chose');
+      expect(find.descendant(of: find.byKey(const Key('statSpins')), matching: find.text('1')), findsOneWidget, reason: 'one participation used, as the server says');
       await closeTree(t);
     });
 
