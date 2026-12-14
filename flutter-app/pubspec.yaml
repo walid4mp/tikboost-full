@@ -1,7 +1,7 @@
 name: tikboz
 description: "TIKBOZ by WHSTO - social rewards and engagement platform"
 publish_to: 'none'
-version: 1.7.0+14
+version: 1.8.0+15
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -22,7 +22,6 @@ dependencies:
   google_fonts: ^6.2.1
   intl: any
   url_launcher: ^6.3.1
-  image_picker: ^1.1.2
   google_mobile_ads: ^7.0.0
   confetti: ^0.8.0
   audioplayers: ^6.5.0

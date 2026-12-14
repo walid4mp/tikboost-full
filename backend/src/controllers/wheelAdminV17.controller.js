@@ -530,7 +530,20 @@ const rewardAction = asyncHandler(async (req, res) => {
   res.json({ success: true, reward: R.rewardView(out.reward, now), correction: out.correction ? R.rewardView(out.correction, now) : null });
 });
 
+/**
+ * GET /:wheel/spins/:id/audit — v1.8: replays the stored CSPRNG roll on the stored pool (ids + weights) and says
+ * whether the recorded prize is exactly what the odds gave. Spin rows are append-only, so the audit cannot be edited.
+ */
+const spinAudit = asyncHandler(async (req, res) => {
+  const wheel = wheelOf(req);
+  const spin = await spinModelOf(wheel).findUnique({ where: { id: req.params.id } });
+  if (!spin) throw new AppError('اللفة غير موجودة', 404, 'SPIN_NOT_FOUND');
+  const check = R.verifyDrawAudit(spin.drawAudit, spin.prizeId);
+  res.json({ success: true, spinId: spin.id, userId: spin.userId, prizeId: spin.prizeId, prizeLabel: spin.prizeLabel, createdAt: iso(spin.createdAt), audit: spin.drawAudit || null, verified: check.ok, reason: check.reason || null });
+});
+
 module.exports = {
+  spinAudit,
   plans, prizesList, prizeCreate, prizeUpdate, prizeToggle, prizeDelete, oddsSave,
   participants, winners, winnersExport, userSummary, userGrant, rewardAction,
   _buildPrize: buildPrize,

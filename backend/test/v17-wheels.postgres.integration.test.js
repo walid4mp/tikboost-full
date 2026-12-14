@@ -191,26 +191,34 @@ test('W8. a VIP subscriber who wins 7 days keeps the current end + 7 days', asyn
   assert.equal(new Date((await userRow(u.id)).vipProUntil).getTime(), end0 + 7 * DAY);
 });
 
-test('W9. VIP discount offer: coupon shown, used once on a VIP request (web channel), USED after approval', async () => {
+test('W9. VIP discount offer: coupon shown, used exactly once by a Google Play subscription verified on the server (fake Play API)', async () => {
   await luckyConfig();
   await onlyPrize('main', { label: 'خصم 50% على VIP', type: 'VIP_DISCOUNT', discountPct: 50, rewardValidDays: 10, isOffer: true });
   const u = await makeUser();
   const token = await login(u);
   const s = await spinLucky(token);
   assert.equal(s.body.reward.type, 'VIP_DISCOUNT'); assert.equal(s.body.reward.status, 'ACTIVE');
-  const st = await api('/api/vip/status', { token, headers: { ...APP, 'X-TIKBOZ-Channel': 'direct' } });
-  const d = st.body.discounts[0];
+  const settingsSvc = require('../src/services/appSettings.service');
+  const cur = await settingsSvc.getSettings();
+  const planKey = (await api('/api/vip/status', { token, headers: APP })).body.discounts[0].plans[0].key;
+  await settingsSvc.updateSettings({ vipPro: { plans: cur.vipPro.plans.map((p) => (p.key === planKey ? { ...p, discountProducts: { ...(p.discountProducts || {}), 50: `${planKey}_50off` } } : p)) } });
+  const d = (await api('/api/vip/status', { token, headers: APP })).body.discounts[0];
   assert.equal(d.discountPct, 50);
-  const web = { ...APP, 'X-TIKBOZ-Channel': 'direct' };
-  const req = await api('/api/vip/subscribe', { method: 'POST', token, headers: web, body: { planKey: d.plans[0].key, method: 'baridimob', transactionId: `TX-${uid()}`, discountRewardId: d.id } });
-  assert.equal(req.status, 201, JSON.stringify(req.body));
-  assert.equal(req.body.subscription.priceCents, d.plans[0].discountedPriceCents);
-  const fromPlay = await api('/api/vip/subscribe', { method: 'POST', token, headers: APP, body: { planKey: d.plans[0].key, transactionId: `TX-${uid()}` } });
-  assert.equal(fromPlay.status, 403, 'the Google Play build never uses a manual method');
-  const ok = await api(`/api/admin/vip/subscriptions/${req.body.subscription.id}/action`, { method: 'POST', token: adminToken, body: { decision: 'APPROVED' } });
-  assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  const reward = await prisma.wheelReward.findUnique({ where: { id: d.id } });
-  assert.equal(reward.status, 'USED');
+  assert.equal(d.plans[0].playProductId, `${planKey}_50off`);
+  const old = await api('/api/vip/subscribe', { method: 'POST', token, headers: { ...APP, 'X-TIKBOZ-Channel': 'direct' }, body: { planKey, method: 'baridimob', transactionId: `TX-${uid()}`, discountRewardId: d.id } });
+  assert.equal(old.status, 410, 'manual VIP requests were removed');
+  const gp = require('../src/services/googlePlay.service');
+  const play = require('./helpers/fakeGooglePlay').fakeGooglePlay(); // TEST DOUBLE of the Google Play Developer API
+  gp.setApiClient(play.api);
+  try {
+    const t1 = play.subscribe(`${planKey}_50off`, u.id);
+    const ok = await api('/api/billing/google-play/verify', { method: 'POST', token, headers: APP, body: { type: 'subs', planKey, productId: `${planKey}_50off`, purchaseToken: t1, discountRewardId: d.id } });
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.equal((await prisma.wheelReward.findUnique({ where: { id: d.id } })).status, 'USED');
+    const t2 = play.subscribe(`${planKey}_50off`, u.id);
+    const again = await api('/api/billing/google-play/verify', { method: 'POST', token, headers: APP, body: { type: 'subs', planKey, productId: `${planKey}_50off`, purchaseToken: t2, discountRewardId: d.id } });
+    assert.equal(again.status, 409, 'a coupon is used once'); assert.equal(again.body.code, 'DISCOUNT_NOT_ACTIVE');
+  } finally { gp.setApiClient(null); await settingsSvc.updateSettings({ vipPro: { plans: cur.vipPro.plans } }); }
 });
 
 test('W12, W13. referral wheel: refused below the required referrals, one participation at 3, counters update', async () => {
@@ -270,7 +278,7 @@ test('database guarantees: spin rows are append-only, a participation cannot be 
   await assert.rejects(() => prisma.wheelPrize.update({ where: { id: p.id }, data: { stockUsed: 2 } }), /limits_check|check constraint/i);
 });
 
-test('an app older than 1.7 is asked to update before spinning VIP prizes; manual purchases refused from the Play build', async () => {
+test('an app older than 1.7 is asked to update before spinning VIP prizes; manual purchases are gone (410)', async () => {
   await luckyConfig();
   await onlyPrize('main', { label: 'VIP 1', type: 'VIP_DAYS', vipDays: 1 });
   const u = await makeUser();
@@ -281,7 +289,7 @@ test('an app older than 1.7 is asked to update before spinning VIP prizes; manua
   const pkg = await prisma.pointPackage.findFirst({ where: { isActive: true } });
   if (pkg) {
     const buy = await api('/api/packages/buy', { method: 'POST', token, headers: APP, body: { packageId: pkg.id, method: 'baridimob', transactionId: `T-${uid()}` } });
-    assert.equal(buy.status, 403); assert.equal(buy.body.code, 'PLAY_BILLING_REQUIRED');
+    assert.equal(buy.status, 410); assert.equal(buy.body.code, 'PAYMENT_METHOD_REMOVED');
   }
 });
 

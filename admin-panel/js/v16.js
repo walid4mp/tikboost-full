@@ -163,17 +163,19 @@
   async function loadPoints() {
     const root = page('points');
     root.innerHTML = `
-      <div class="v16-tabs"><button class="active" data-tab="one">نقاط مستخدم</button><button data-tab="bulk">منح جماعي</button><button data-tab="ledger">سجل النقاط</button><button data-tab="rule">مكافأة المهام (+5)</button></div>
+      <div class="v16-tabs"><button class="active" data-tab="one">نقاط مستخدم</button><button data-tab="bulk">منح جماعي</button><button data-tab="ledger">سجل النقاط</button><button data-tab="rule">مكافأة المهام (+5)</button><button data-tab="settings">إعدادات النقاط والمكافآت</button></div>
       <div data-pane="one"><div class="toolbar"><input id="pSearch" placeholder="ابحث بالبريد / الاسم / ID / كود الإحالة"><button class="primary" id="pSearchBtn">بحث</button></div><div id="pResults"></div><div id="pProfile"></div></div>
       <div data-pane="bulk" class="hidden"></div>
       <div data-pane="ledger" class="hidden"></div>
-      <div data-pane="rule" class="hidden"></div>`;
+      <div data-pane="rule" class="hidden"></div>
+      <div data-pane="settings" class="hidden"></div>`;
     $$('.v16-tabs button', root).forEach((b) => b.addEventListener('click', () => {
       $$('.v16-tabs button', root).forEach((x) => x.classList.toggle('active', x === b));
       $$('[data-pane]', root).forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== b.dataset.tab));
       if (b.dataset.tab === 'bulk') renderBulk($('[data-pane="bulk"]', root));
       if (b.dataset.tab === 'ledger') renderLedger($('[data-pane="ledger"]', root));
       if (b.dataset.tab === 'rule') renderTaskBonus($('[data-pane="rule"]', root));
+      if (b.dataset.tab === 'settings') renderPointsSettings($('[data-pane="settings"]', root));
     }));
     const search = () => busy($('#pSearchBtn', root), async () => {
       const r = await api(`/admin/points/users?q=${encodeURIComponent($('#pSearch', root).value.trim())}`);
@@ -198,28 +200,36 @@
         <div class="cards"><div class="kpi accent"><div class="kpi-label">الرصيد</div><div class="kpi-value">${num(u.points)}</div></div>
           <div class="kpi"><div class="kpi-label">إجمالي المكتسب</div><div class="kpi-value">${num(p.totals.earned)}</div></div>
           <div class="kpi"><div class="kpi-label">إجمالي المستخدم</div><div class="kpi-value">${num(p.totals.used)}</div></div>
-          <div class="kpi"><div class="kpi-label">مكافآت</div><div class="kpi-value">${num(p.totals.rewards)}</div></div></div>
+          <div class="kpi"><div class="kpi-label">مكافآت</div><div class="kpi-value">${num(p.totals.rewards)}</div></div>
+          <div class="kpi"><div class="kpi-label">نقاط مؤقتة متبقية</div><div class="kpi-value">${num(p.temporaryRemaining)}</div></div></div>
         <div class="form-card">
           <div class="v16-quick">${[5, 10, 50, 100].map((n) => `<button type="button" data-quick="${n}">+${n}</button>`).join('')}</div>
-          <div class="grid-3"><label>العملية<select id="pType"><option value="GRANT">إضافة نقاط</option><option value="DEDUCT">خصم نقاط</option><option value="GIFT">هدية خاصة</option><option value="VIP_REWARD">مكافأة VIP</option><option value="COMPENSATION">تعويض</option></select></label>
+          <div class="grid-3"><label>العملية<select id="pType"><option value="GRANT">إضافة نقاط</option><option value="DEDUCT">خصم نقاط</option><option value="GIFT">هدية خاصة</option><option value="VIP_REWARD">مكافأة VIP</option><option value="COMPENSATION">تعويض</option><option value="SET">تعيين الرصيد إلى قيمة محددة</option></select></label>
             <label>المبلغ<input id="pAmount" type="number" min="1" step="1" placeholder="أي مبلغ"></label>
             <label>السبب (إلزامي)<input id="pReason" placeholder="مثال: تعويض عن خطأ في المهمة"></label></div>
+          <div class="grid-3"><label>نقاط مؤقتة: تنتهي بعد (أيام، اختياري — للإضافة فقط)<input id="pExpiry" type="number" min="1" max="3650" step="1" placeholder="بلا انتهاء"></label></div>
           <label class="v16-check"><input type="checkbox" id="pNotify" checked> إشعار المستخدم</label>
           <div class="btn-row"><button class="primary" id="pApply">تنفيذ</button></div>
         </div>
         <h4>سجل النقاط (غير قابل للتعديل)</h4>
         <div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>القيمة</th><th>قبل</th><th>بعد</th><th>السبب</th><th>المشرف</th></tr></thead><tbody>
         ${p.logs.map((l) => `<tr><td>${dt(l.createdAt)}</td><td>${e(l.kind || l.reason)}</td><td class="${String(l.delta).startsWith('-') ? 'err' : ''}">${e(l.delta)}</td><td>${e(l.balanceBefore ?? '—')}</td><td>${e(l.balanceAfter)}</td><td>${e(l.note || '')}</td><td>${e(l.actor ? l.actor.name || l.actor.email || l.actor.id : '—')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">لا توجد عمليات</td></tr>'}</tbody></table></div>
+        ${(p.lots || []).length ? `<h4>النقاط المؤقتة</h4><div class="table-wrap"><table><thead><tr><th>مُنحت</th><th>الكمية</th><th>المتبقي</th><th>تنتهي</th><th>الحالة</th></tr></thead><tbody>${p.lots.map((l) => `<tr><td>${dt(l.createdAt)}</td><td>${num(l.amount)}</td><td>${num(l.remaining)}</td><td>${dt(l.expiresAt)}</td><td>${statusBadge(l.status)}</td></tr>`).join('')}</tbody></table></div>` : ''}
         <h4>سجل الشراء</h4>
         <div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>الطريقة</th><th>النقاط</th><th>الحالة</th></tr></thead><tbody>${p.purchases.map((x) => `<tr><td>${dt(x.createdAt)}</td><td>${e(x.method)}</td><td>${num(x.pointsGiven)}</td><td>${statusBadge(x.status)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">لا يوجد</td></tr>'}</tbody></table></div>
       </div>`;
       $$('[data-quick]', box).forEach((b) => b.addEventListener('click', () => { $('#pType', box).value = 'GRANT'; $('#pAmount', box).value = b.dataset.quick; $('#pReason', box).focus(); }));
       $('#pApply', box).addEventListener('click', (ev) => busy(ev.target, async () => {
-        const type = $('#pType', box).value; const amount = $('#pAmount', box).value; const reason = $('#pReason', box).value.trim();
-        if (!amount || Number(amount) <= 0) throw new Error('أدخل مبلغاً صحيحاً');
+        const type = $('#pType', box).value; const amount = $('#pAmount', box).value.trim(); const reason = $('#pReason', box).value.trim();
+        const expiry = $('#pExpiry', box).value.trim();
+        if (!/^\d+$/.test(amount) || (type !== 'SET' && Number(amount) <= 0)) throw new Error('أدخل مبلغاً صحيحاً');
         if (reason.length < 3) throw new Error('اكتب سبب العملية');
-        if (!confirm(`${type === 'DEDUCT' ? 'خصم' : 'إضافة'} ${amount} نقطة لـ ${u.email}؟`)) return;
-        const r = await api(`/admin/points/users/${encodeURIComponent(u.id)}/adjust`, { method: 'POST', body: { type, amount, reason, idempotencyKey: key(), notify: $('#pNotify', box).checked } });
+        if (expiry && (type === 'DEDUCT' || type === 'SET')) throw new Error('الانتهاء يخص النقاط المضافة فقط');
+        const verb = type === 'SET' ? `تعيين رصيد ${u.email} إلى ${amount} نقطة (الحالي ${u.points})` : `${type === 'DEDUCT' ? 'خصم' : 'إضافة'} ${amount} نقطة لـ ${u.email}${expiry ? ` (تنتهي بعد ${expiry} يوم)` : ''}`;
+        if (!confirm(`${verb}؟`)) return;
+        const body = { type, amount, reason, idempotencyKey: key(), notify: $('#pNotify', box).checked };
+        if (expiry) body.expiresInDays = Number(expiry);
+        const r = await api(`/admin/points/users/${encodeURIComponent(u.id)}/adjust`, { method: 'POST', body });
         note(`تم. الرصيد الجديد: ${num(r.balance)}`, 'success'); openPointsUser(u.id);
       }));
     } catch (err) { box.innerHTML = `<div class="result-box bad">${e(err.message)}</div>`; }
@@ -279,13 +289,54 @@
   }
 
   async function renderLedger(root) {
-    root.innerHTML = `<div class="toolbar"><input id="lUser" placeholder="ID المستخدم (اختياري)" dir="ltr"><select id="lKind"><option value="">كل الأنواع</option>${['ADMIN_GRANT', 'ADMIN_DEDUCT', 'ADMIN_GIFT', 'VIP_REWARD', 'BULK_GRANT', 'TASK_REWARD', 'TASK_BONUS', 'PURCHASE', 'PURCHASE_REFUND', 'REFERRAL_MILESTONE', 'VIP_DAILY', 'VIP_RENEWAL'].map((k) => `<option>${k}</option>`).join('')}</select><button class="primary" id="lGo">عرض</button></div><div id="lBox"></div>`;
-    const go = () => busy($('#lGo', root), async () => {
+    root.innerHTML = `<div class="toolbar"><input id="lUser" placeholder="ID المستخدم (اختياري)" dir="ltr"><select id="lKind"><option value="">كل الأنواع</option>${['ADMIN_GRANT', 'ADMIN_DEDUCT', 'ADMIN_GIFT', 'ADMIN_SET', 'COMPENSATION', 'VIP_REWARD', 'BULK_GRANT', 'TASK_REWARD', 'TASK_BONUS', 'PURCHASE', 'PURCHASE_REFUND', 'REFERRAL_QUALIFIED', 'REFERRAL_WELCOME', 'REFERRAL_MILESTONE', 'WHEEL_POINTS', 'WHEEL_BONUS_POINTS', 'WHEEL_VIP_CONVERTED', 'WHEEL_CORRECTION', 'POINTS_EXPIRED', 'VIP_DAILY', 'VIP_RENEWAL'].map((k) => `<option>${k}</option>`).join('')}</select>
+      <label class="v16-check">من <input id="lFrom" type="date"></label><label class="v16-check">إلى <input id="lTo" type="date"></label>
+      <button class="primary" id="lGo">عرض</button><button class="act" id="lCsv">⬇️ تصدير CSV</button></div><div id="lBox"></div>`;
+    const filters = () => {
       const qs = new URLSearchParams(); if ($('#lUser', root).value.trim()) qs.set('userId', $('#lUser', root).value.trim()); if ($('#lKind', root).value) qs.set('kind', $('#lKind', root).value);
+      if ($('#lFrom', root).value) qs.set('from', new Date(`${$('#lFrom', root).value}T00:00:00`).toISOString());
+      if ($('#lTo', root).value) qs.set('to', new Date(`${$('#lTo', root).value}T23:59:59.999`).toISOString());
+      return qs;
+    };
+    $('#lCsv', root).addEventListener('click', (ev) => busy(ev.target, async () => {
+      const res = await fetch(`${API.base}/admin/points/ledger/export?${filters()}`, { headers: { Authorization: `Bearer ${store.access}` }, credentials: 'include' });
+      if (!res.ok) { let m = 'تعذّر التصدير'; try { m = (await res.json()).message || m; } catch (_) { /* not json */ } throw new Error(m); }
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a'); a.href = url; a.download = `tikboz-points-ledger-${new Date().toISOString().slice(0, 10)}.csv`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+      note('تم التصدير وسُجّل في سجل التدقيق', 'success');
+    }));
+    const go = () => busy($('#lGo', root), async () => {
+      const qs = filters();
       const r = await api(`/admin/points/ledger?${qs}`);
       $('#lBox', root).innerHTML = `<div class="muted">${num(r.total)} عملية — السجل غير قابل للتعديل أو الحذف (حماية على مستوى قاعدة البيانات).</div><div class="table-wrap card"><table><thead><tr><th>التاريخ</th><th>المستخدم</th><th>النوع</th><th>القيمة</th><th>قبل</th><th>بعد</th><th>السبب</th><th>المشرف</th></tr></thead><tbody>${r.items.map((l) => `<tr><td>${dt(l.createdAt)}</td><td>${e(l.user ? l.user.email : l.userId)}</td><td>${e(l.kind || l.reason)}</td><td>${e(l.delta)}</td><td>${e(l.balanceBefore ?? '—')}</td><td>${e(l.balanceAfter)}</td><td>${e(l.note || '')}</td><td>${e(l.actor ? l.actor.name || l.actor.email : '—')}</td></tr>`).join('')}</tbody></table></div>`;
     });
     $('#lGo', root).addEventListener('click', go); go();
+  }
+
+  /* v1.8: every points value of the app in one place; saved in the database and applied at once (no app update). */
+  async function renderPointsSettings(root) {
+    root.innerHTML = '<div class="muted">…</div>';
+    try {
+      const r = await api('/admin/points/settings');
+      const rw = r.rewards || {}; const vr = r.vipRewards || {}; const pp = r.pointsPolicy || {};
+      const f = (id, label, v, hint) => `<label>${label}<input id="${id}" type="number" min="0" step="1" value="${e(v ?? 0)}">${hint ? `<small class="muted">${hint}</small>` : ''}</label>`;
+      root.innerHTML = `<div class="card form-card" id="psForm"><h3>⚙️ إعدادات النقاط والمكافآت</h3>
+        <p class="muted">تُحفظ في قاعدة البيانات وتُطبَّق فوراً. كل تغيير يُسجَّل في سجل التدقيق (القيم قبل وبعد والمشرف). جوائز العجلتين تُدار من «إدارة العجلات»، ومكافأة المهام من تبويبها.</p>
+        <h4>التسجيل والإحالة</h4><div class="grid-3">${f('psSignup', 'رصيد البداية (مكافأة التسجيل)', rw.signupBonusPoints)}${f('psRef', 'نقاط المُحيل لكل إحالة مؤهلة', rw.referralBonusPoints)}${f('psRefNew', 'نقاط المستخدم الجديد المُحال', rw.referralNewUserBonusPoints)}</div>
+        <h4>مكافآت يومية</h4><div class="grid-3">${f('psLogin', 'مكافأة تسجيل الدخول اليومي', rw.loginRewardPoints)}${f('psAd', 'نقاط لكل إعلان مكافأة', rw.pointsPerRewardedAd)}${f('psAdLimit', 'حد إعلانات المكافأة يومياً', rw.dailyRewardAdsLimit)}</div>
+        <h4>مكافآت VIP (0 = معطّلة)</h4><div class="grid-3">${f('psVDaily', 'يومية', vr.dailyPoints)}${f('psVLogin', 'عند تسجيل الدخول', vr.loginPoints)}${f('psVRenew', 'عند التجديد', vr.renewalPoints)}${f('psVGift', 'هدية عند المنح الإداري', vr.grantGiftPoints)}</div>
+        <h4>سياسة التعديل الإداري</h4><div class="grid-3">${f('psMin', 'أقل مبلغ للعملية', pp.minAdjust)}${f('psMax', 'أكبر مبلغ للعملية', pp.maxAdjust)}${f('psMaxBal', 'أقصى رصيد بعد الإضافة (0 = بلا حد)', pp.maxBalance)}${f('psExp', 'مدة صلاحية افتراضية للنقاط المؤقتة (أيام، 0 = بلا)', pp.defaultExpiryDays, 'تُطبَّق عند الإضافة إذا لم تُحدَّد مدة')}</div>
+        <div class="btn-row"><button class="primary" id="psSave">حفظ</button></div></div>`;
+      $('#psSave', root).addEventListener('click', (ev) => busy(ev.target, async () => {
+        const v = (id) => { const x = $(`#${id}`, root).value.trim(); if (!/^\d{1,13}$/.test(x)) throw new Error('كل القيم أعداد صحيحة ≥ 0'); return x; };
+        const body = {
+          rewards: { signupBonusPoints: v('psSignup'), referralBonusPoints: v('psRef'), referralNewUserBonusPoints: v('psRefNew'), loginRewardPoints: v('psLogin'), pointsPerRewardedAd: v('psAd'), dailyRewardAdsLimit: v('psAdLimit') },
+          vipRewards: { dailyPoints: v('psVDaily'), loginPoints: v('psVLogin'), renewalPoints: v('psVRenew'), grantGiftPoints: v('psVGift') },
+          pointsPolicy: { minAdjust: v('psMin'), maxAdjust: v('psMax'), maxBalance: v('psMaxBal'), defaultExpiryDays: v('psExp') },
+        };
+        await api('/admin/points/settings', { method: 'PUT', body }); note('تم الحفظ — يطبَّق فوراً', 'success'); renderPointsSettings(root);
+      }));
+    } catch (err) { root.innerHTML = `<div class="result-box bad">${e(err.message)}</div>`; }
   }
 
   async function renderTaskBonus(root) {
@@ -387,10 +438,11 @@
   }
 
   /* ================================================================ VIP */
+  const VIP_SRC = { PLAY: '▶️ Google Play (مدفوع)', LUCKY_WHEEL: '🎡 عجلة الحظ', REFERRAL_WHEEL: '🤝 عجلة الإحالات', ADMIN: '🛠️ منح إداري', LEGACY_MANUAL: '💳 دفع يدوي قديم', LEGACY: 'قديم' };
   async function loadVipAdmin() {
     const root = page('vipAdmin');
     root.innerHTML = `<div class="v16-tabs"><button class="active" data-vtab="subs">المشتركون</button><button data-vtab="plans">الباقات والمكافآت</button></div>
-      <div data-vpane="subs"><div class="toolbar"><select id="vFilter"><option value="active">النشطون</option><option value="expiring">تنتهي خلال 7 أيام</option><option value="expired">المنتهية</option><option value="suspended">الموقوفة</option><option value="all">الكل</option></select><input id="vQ" placeholder="بحث بالبريد / الاسم / ID"><button class="primary" id="vGo">عرض</button><button id="vGrant">منح VIP لمستخدم</button></div><div id="vList"></div></div>
+      <div data-vpane="subs"><div class="toolbar"><select id="vFilter"><option value="active">النشطون</option><option value="expiring">تنتهي خلال 7 أيام</option><option value="expired">المنتهية</option><option value="suspended">الموقوفة</option><option value="all">الكل</option></select><select id="vSource" aria-label="مصدر VIP"><option value="">كل المصادر</option><option value="PLAY">▶️ مدفوع عبر Google Play</option><option value="REWARD">🎡 جائزة عجلة (الحظ/الإحالات)</option><option value="LUCKY_WHEEL">🎡 عجلة الحظ</option><option value="REFERRAL_WHEEL">🤝 عجلة الإحالات</option><option value="ADMIN">🛠️ منح إداري</option><option value="LEGACY_MANUAL">💳 دفع يدوي قديم</option></select><input id="vQ" placeholder="بحث بالبريد / الاسم / ID"><button class="primary" id="vGo">عرض</button><button id="vGrant">منح VIP لمستخدم</button></div><div id="vList"></div></div>
       <div data-vpane="plans" class="hidden"></div>`;
     $$('[data-vtab]', root).forEach((b) => b.addEventListener('click', () => {
       $$('[data-vtab]', root).forEach((x) => x.classList.toggle('active', x === b));
@@ -398,11 +450,13 @@
       if (b.dataset.vtab === 'plans') renderVipPlans($('[data-vpane="plans"]', root));
     }));
     const list = () => busy($('#vGo', root), async () => {
-      const r = await api(`/admin/vip/subscribers?filter=${$('#vFilter', root).value}&q=${encodeURIComponent($('#vQ', root).value.trim())}`);
-      $('#vList', root).innerHTML = `<div class="muted">${num(r.total)} مشترك</div><div class="table-wrap card"><table><thead><tr><th>المستخدم</th><th>الباقة</th><th>ينتهي</th><th>المتبقي</th><th></th></tr></thead><tbody>${r.items.map((u) => `<tr><td>${e(u.name)} ${u.active ? '👑' : ''}<br><small dir="ltr" class="muted">${e(u.email)}</small></td><td>${e(u.vipPlanKey || '—')}</td><td>${dt(u.vipProUntil)}</td><td>${u.active ? `${u.daysLeft} يوم` : '—'}</td><td><button class="act" data-vu="${e(u.id)}">إدارة</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">لا يوجد</td></tr>'}</tbody></table></div>`;
+      const r = await api(`/admin/vip/subscribers?filter=${$('#vFilter', root).value}&source=${encodeURIComponent($('#vSource', root).value)}&q=${encodeURIComponent($('#vQ', root).value.trim())}`);
+      const gp = (g) => (g ? `<br><small class="muted">${e(g.state || '')}${g.autoRenewing ? ' • تجديد تلقائي' : g.state ? ' • بلا تجديد' : ''}</small>` : '');
+      $('#vList', root).innerHTML = `<div class="muted">${num(r.total)} مشترك</div><div class="table-wrap card"><table><thead><tr><th>المستخدم</th><th>الباقة</th><th>المصدر</th><th>ينتهي</th><th>المتبقي</th><th></th></tr></thead><tbody>${r.items.map((u) => `<tr><td>${e(u.name)} ${u.active ? '👑' : ''}<br><small dir="ltr" class="muted">${e(u.email)}</small></td><td>${e(u.vipPlanKey || '—')}</td><td>${e(VIP_SRC[u.source] || u.source || '—')}${(u.sources || []).length > 1 ? `<br><small class="muted">${u.sources.map((x) => e(VIP_SRC[x] || x)).join(' + ')}</small>` : ''}${gp(u.googlePlay)}</td><td>${dt(u.vipProUntil)}</td><td>${u.active ? `${u.daysLeft} يوم` : '—'}</td><td><button class="act" data-vu="${e(u.id)}">إدارة</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">لا يوجد</td></tr>'}</tbody></table></div>`;
       $$('[data-vu]', root).forEach((b) => b.addEventListener('click', () => vipUserModal(b.dataset.vu)));
     });
     $('#vGo', root).addEventListener('click', list);
+    $('#vSource', root).addEventListener('change', list);
     $('#vGrant', root).addEventListener('click', async () => {
       const q = prompt('بريد المستخدم أو ID'); if (!q) return;
       try { const r = await api(`/admin/points/users?q=${encodeURIComponent(q)}`); if (!r.items.length) throw new Error('لا يوجد مستخدم'); vipUserModal(r.items[0].id); } catch (err) { fail(err); }
@@ -422,7 +476,8 @@
         <div class="row-2"><label>البداية<input id="vaStart" type="datetime-local"></label><label>النهاية<input id="vaEnd" type="datetime-local"></label></div>
         <label>السبب / ملاحظة<input id="vaNote"></label>
         <div class="btn-row"><button class="primary" id="vaGo">تنفيذ</button></div>
-        <h4>السجل</h4><div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>الحالة</th><th>من</th><th>إلى</th><th>الطريقة</th></tr></thead><tbody>${v.history.map((h) => `<tr><td>${dt(h.createdAt)}</td><td>${e(h.kind || '—')}</td><td>${statusBadge(h.status)}</td><td>${dt(h.startsAt)}</td><td>${dt(h.expiresAt)}</td><td>${e(h.method)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">لا يوجد</td></tr>'}</tbody></table></div></div>`, (body, close) => {
+        <p class="muted">ملاحظة: إلغاء أو إيقاف VIP هنا يوقف المزايا داخل TIKBOZ فقط. اشتراك Google Play المدفوع يُلغيه المستخدم من متجر Play (أو يُسترجع من Play Console)، وتصل الحالة تلقائياً عبر إشعارات RTDN.</p>
+        <h4>السجل</h4><div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>المصدر</th><th>الحالة</th><th>من</th><th>إلى</th><th>الطريقة</th></tr></thead><tbody>${v.history.map((h) => `<tr><td>${dt(h.createdAt)}</td><td>${e(h.kind || '—')}</td><td>${e(VIP_SRC[h.source] || h.source || '—')}${h.storeState ? `<br><small class="muted">${e(h.storeState)}</small>` : ''}</td><td>${statusBadge(h.status)}</td><td>${dt(h.startsAt)}</td><td>${dt(h.expiresAt)}</td><td>${e(h.method)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">لا يوجد</td></tr>'}</tbody></table></div></div>`, (body, close) => {
         $('#vaGo', body).addEventListener('click', (ev) => busy(ev.target, async () => {
           const action = $('#vaAction', body).value;
           const payload = { action, planKey: $('#vaPlan', body).value || null, days: Number($('#vaDays', body).value), note: $('#vaNote', body).value, reason: $('#vaNote', body).value,
@@ -481,7 +536,7 @@
   /* ================================================================ PAYMENTS */
   async function loadPaymentsV16() {
     const root = page('paymentsV16');
-    root.innerHTML = `<div class="v16-tabs"><button class="active" data-ptab="tx">سجل المعاملات</button><button data-ptab="methods">طرق الدفع والمزودون</button><button data-ptab="events">إشعارات المزودين (Webhooks)</button></div>
+    root.innerHTML = `<div class="v16-tabs"><button class="active" data-ptab="tx">سجل المعاملات</button><button data-ptab="methods">Google Play Billing</button><button data-ptab="events">إشعارات Google Play (RTDN)</button></div>
       <div data-ppane="tx"><div class="toolbar"><select id="txStatus"><option value="">كل الحالات</option>${['PENDING', 'APPROVED', 'FAILED', 'CANCELLED', 'REJECTED', 'REFUNDED'].map((x) => `<option>${x}</option>`).join('')}</select><input id="txQ" placeholder="بحث: بريد / رقم المعاملة / مرجع المزود"><button class="primary" id="txGo">عرض</button></div><div id="txBox"></div></div>
       <div data-ppane="methods" class="hidden"></div><div data-ppane="events" class="hidden"></div>`;
     $$('[data-ptab]', root).forEach((b) => b.addEventListener('click', () => {
@@ -506,35 +561,23 @@
     $('#txGo', root).addEventListener('click', go); go();
   }
 
+  /** v1.8: Google Play Billing is the only payment method — server status only (secrets never leave the server). */
   async function renderPaymentMethods(root) {
     root.innerHTML = '<div class="muted">…</div>';
     try {
-      const r = await api('/admin/payments/methods'); const pv = r.providers;
-      let methods = r.payments.methods.slice();
-      const draw = () => {
-        root.innerHTML = `<div class="card"><h3>حالة المزودين</h3><div class="warn-list">
-          <div class="warn-item ${pv.google_play.configured ? 'info' : 'error'}">Google Play Billing: ${pv.google_play.configured ? 'مهيّأ' : 'غير مهيّأ — أضف GOOGLE_PLAY_SERVICE_ACCOUNT_JSON في Render'} (${e(pv.google_play.packageName)})</div>
-          <div class="warn-item ${pv.paypal.configured ? (pv.paypal.mode === 'live' ? 'info' : 'warn') : 'error'}">PayPal: ${pv.paypal.configured ? `مهيّأ (${pv.paypal.mode === 'live' ? 'حقيقي' : 'تجريبي sandbox'})` : 'غير مهيّأ'} • Webhook: ${pv.paypal.webhook ? 'مهيّأ' : 'غير مهيّأ (PAYPAL_WEBHOOK_ID)'}</div></div>
-          <label class="v16-check"><input type="checkbox" id="pmPlayOnly" ${r.payments.playBillingOnly ? 'checked' : ''}> بيع النقاط وVIP عبر Google Play فقط (سياسة متجر Google Play للسلع الرقمية)</label></div>
-          <div id="pmList">${methods.map((m, i) => `<div class="card v16-method" data-i="${i}"><div class="grid-3"><label>المفتاح<input data-f="key" value="${e(m.key)}" dir="ltr"></label><label>الاسم<input data-f="label" value="${e(m.label)}"></label><label>النوع<select data-f="type">${['manual', 'paypal', 'google_play', 'gateway'].map((t) => `<option ${m.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
-            <div class="grid-3"><label>العملة<input data-f="currency" value="${e(m.currency)}"></label><label>أقل مبلغ (سنت)<input data-f="minAmountCents" type="number" min="0" value="${m.minAmountCents}"></label><label>أعلى مبلغ (سنت، 0 = بلا حد)<input data-f="maxAmountCents" type="number" min="0" value="${m.maxAmountCents}"></label></div>
-            <div class="grid-3"><label>الرسوم %<input data-f="feePercent" type="number" min="0" max="100" step="0.1" value="${m.feePercent}"></label><label>الترتيب<input data-f="sortOrder" type="number" value="${m.sortOrder}"></label><label>الحساب / المحفظة<input data-f="walletAddress" value="${e(m.walletAddress)}" dir="ltr"></label></div>
-            <label>الوصف<input data-f="description" value="${e(m.description || '')}"></label><label>التعليمات<textarea data-f="instructions" rows="2">${e(m.instructions)}</textarea></label>
-            <div class="btn-row"><label class="v16-check"><input type="checkbox" data-f="enabled" ${m.enabled ? 'checked' : ''}> مفعّلة</label><button type="button" class="act danger" data-mdel="${i}">حذف</button></div></div>`).join('')}</div>
-          <div class="btn-row"><button id="pmAdd" type="button">+ طريقة دفع</button><button class="primary" id="pmSave">حفظ</button></div>`;
-        const read = () => $$('.v16-method', root).map((card) => { const o = {}; $$('[data-f]', card).forEach((el) => { o[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value.trim(); }); return o; });
-        $$('[data-mdel]', root).forEach((b) => b.addEventListener('click', () => { if (confirm('حذف طريقة الدفع؟')) { methods = read(); methods.splice(Number(b.dataset.mdel), 1); draw(); } }));
-        $('#pmAdd', root).addEventListener('click', () => { methods = read(); methods.push({ key: `method_${methods.length + 1}`, label: 'طريقة جديدة', type: 'manual', currency: 'USD', minAmountCents: 0, maxAmountCents: 0, feePercent: 0, sortOrder: methods.length, enabled: false, instructions: '', walletAddress: '' }); draw(); });
-        $('#pmSave', root).addEventListener('click', (ev) => busy(ev.target, async () => { await api('/admin/payments/methods', { method: 'PUT', body: { methods: read(), playBillingOnly: $('#pmPlayOnly', root).checked } }); note('تم الحفظ', 'success'); renderPaymentMethods(root); }));
-      };
-      draw();
+      const r = await api('/admin/payments/methods'); const gp = r.providers.google_play; const rt = gp.rtdn || {};
+      root.innerHTML = `<div class="card"><h3>Google Play Billing — طريقة الدفع الوحيدة</h3><div class="warn-list">
+        <div class="warn-item ${gp.configured ? 'info' : 'error'}">التحقق من المشتريات عبر Google Play Developer API: ${gp.configured ? 'مهيّأ' : 'غير مهيّأ — أضف GOOGLE_PLAY_SERVICE_ACCOUNT_JSON في Render'} (<span dir="ltr">${e(gp.packageName)}</span>)</div>
+        <div class="warn-item ${rt.configured ? 'info' : 'warn'}">الإشعارات الفورية (RTDN): ${rt.configured ? `مهيّأة (${e(rt.mode)})` : 'غير مهيّأة — اضبط GOOGLE_PLAY_RTDN_AUDIENCE أو GOOGLE_PLAY_RTDN_TOKEN'} — نقطة الاستقبال: <span dir="ltr">${e(rt.endpoint || '')}</span></div></div>
+        <p class="muted">النقاط تُضاف وVIP يُفعَّل فقط بعد أن يؤكد Google Play عملية الشراء على الخادم. التجديد والإلغاء والتعليق والاسترداد تصل عبر RTDN ويُعاد التحقق منها من Google دائماً.</p>
+        <p class="muted">أُزيلت: ${(r.removed || []).map((k) => `<code>${e(k)}</code>`).join(' ')} — سجلاتها القديمة باقية في «سجل المعاملات».</p></div>`;
     } catch (err) { root.innerHTML = `<div class="result-box bad">${e(err.message)}</div>`; }
   }
 
   async function renderPaymentEvents(root) {
     try {
       const r = await api('/admin/payments/events');
-      root.innerHTML = `<div class="muted">كل إشعار يُسجَّل مرة واحدة (مزود + معرّف الحدث)، ولا يُعالج إلا بعد التحقق من توقيعه.</div><div class="table-wrap card"><table><thead><tr><th>التاريخ</th><th>المزود</th><th>الحدث</th><th>النوع</th><th>الحالة</th><th>الطلب</th><th>الخطأ</th></tr></thead><tbody>${r.items.map((x) => `<tr><td>${dt(x.createdAt)}</td><td>${e(x.provider)}</td><td><small dir="ltr">${e(x.eventId)}</small></td><td>${e(x.type)}</td><td>${statusBadge(x.status)}</td><td><small dir="ltr">${e((x.purchaseId || '').slice(0, 8))}</small></td><td>${e(x.error || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">لا يوجد</td></tr>'}</tbody></table></div>`;
+      root.innerHTML = `<div class="muted">كل إشعار من Google Play يُسجَّل مرة واحدة (معرّف الرسالة)، ولا يُعالج إلا بعد التحقق من مصدره وإعادة قراءة الحالة من Google.</div><div class="table-wrap card"><table><thead><tr><th>التاريخ</th><th>المزود</th><th>الحدث</th><th>النوع</th><th>الحالة</th><th>الطلب</th><th>الخطأ</th></tr></thead><tbody>${r.items.map((x) => `<tr><td>${dt(x.createdAt)}</td><td>${e(x.provider)}</td><td><small dir="ltr">${e(x.eventId)}</small></td><td>${e(x.type)}</td><td>${statusBadge(x.status)}</td><td><small dir="ltr">${e((x.purchaseId || '').slice(0, 8))}</small></td><td>${e(x.error || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">لا يوجد</td></tr>'}</tbody></table></div>`;
     } catch (err) { root.innerHTML = `<div class="result-box bad">${e(err.message)}</div>`; }
   }
 

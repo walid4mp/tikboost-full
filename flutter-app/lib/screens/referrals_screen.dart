@@ -8,6 +8,25 @@ import '../services/api_client.dart';
 import '../config/app_config.dart';
 import '../services/sound_service.dart';
 
+/// v1.8: why an invite did not count, in words (codes from the server; a reason typed by the team is shown as is).
+String referralRejectReason(String? code) {
+  switch (code) {
+    case 'SAME_DEVICE':
+      return 'سُجّل الحساب من نفس جهازك';
+    case 'NO_OWN_DEVICE':
+      return 'الجهاز مستخدم مسبقاً لحساب آخر';
+    case 'SAME_IP':
+      return 'سُجّل من نفس شبكتك';
+    case 'REFERRER_UNAVAILABLE':
+      return 'حسابك غير متاح للإحالات';
+    case null:
+    case '':
+      return '';
+    default:
+      return code;
+  }
+}
+
 class ReferralsScreen extends ConsumerStatefulWidget {
   const ReferralsScreen({super.key});
   @override
@@ -17,6 +36,29 @@ class ReferralsScreen extends ConsumerStatefulWidget {
 class _ReferralsScreenState extends ConsumerState<ReferralsScreen> {
   Map<String, dynamic>? data;
   bool loading = true;
+  /// v1.8: the referral rewards history (points credited + referral wheel prizes), loaded when opened
+  Map<String, dynamic>? history;
+  bool historyLoading = false;
+  String? historyError;
+
+  Future<void> loadHistory() async {
+    if (historyLoading) return;
+    setState(() { historyLoading = true; historyError = null; });
+    try {
+      final r = await ApiClient.instance.dio.get('/referrals/history');
+      if (mounted) setState(() => history = Map<String, dynamic>.from(r.data as Map));
+    } catch (e) {
+      if (mounted) setState(() => historyError = userFriendlyApiError(e));
+    } finally {
+      if (mounted) setState(() => historyLoading = false);
+    }
+  }
+
+  String _date(dynamic iso) {
+    final t = DateTime.tryParse('${iso ?? ''}')?.toLocal();
+    if (t == null) return '';
+    return '${t.day.toString().padLeft(2, '0')}/${t.month.toString().padLeft(2, '0')}/${t.year}';
+  }
 
   @override
   void initState() { super.initState(); load(); }
@@ -175,9 +217,44 @@ class _ReferralsScreenState extends ConsumerState<ReferralsScreen> {
                   ListTile(
                     dense: true,
                     title: Text('${r['name'] ?? ''}'.trim().isEmpty ? '${r['email'] ?? ''}' : '${r['name']}'),
-                    subtitle: Text('${r['email'] ?? ''}', textDirection: TextDirection.ltr),
+                    subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('${r['email'] ?? ''}', textDirection: TextDirection.ltr),
+                      if ('${r['status']}' == 'REJECTED' && referralRejectReason(r['rejectReason'] as String?).isNotEmpty)
+                        Text(referralRejectReason(r['rejectReason'] as String?), style: const TextStyle(color: AppColors.redDeep, fontSize: 11.5)),
+                    ]),
                     trailing: Text(_statusLabel('${r['status'] ?? ''}'), style: TextStyle(color: '${r['status']}' == 'QUALIFIED' ? AppColors.success : AppColors.textMuted, fontWeight: FontWeight.w700)),
                   ),
+            ],
+          )),
+          const SizedBox(height: 10),
+          Card(child: ExpansionTile(
+            key: const Key('referralRewardsHistory'),
+            leading: const Icon(Icons.history_rounded, color: AppColors.success),
+            title: const Text('سجل مكافآت الإحالة'),
+            onExpansionChanged: (open) { if (open && history == null) loadHistory(); },
+            children: [
+              if (historyLoading) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator()))
+              else if (historyError != null) ListTile(title: Text(historyError!), trailing: TextButton(onPressed: loadHistory, child: const Text('إعادة المحاولة')))
+              else if (history != null) ...[
+                for (final x in ((history!['items'] as List?) ?? const []).whereType<Map>())
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.stars_rounded, color: AppColors.warning),
+                    title: Text('${x['kind']}' == 'REFERRAL_MILESTONE' ? 'مكافأة مرحلة الإحالات' : '${x['kind']}' == 'REFERRAL_WELCOME' ? 'مكافأة الانضمام بدعوة' : 'مكافأة إحالة مؤهلة'),
+                    subtitle: Text(_date(x['createdAt']), textDirection: TextDirection.ltr),
+                    trailing: Text('+${x['delta'] ?? 0}', style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w900)),
+                  ),
+                for (final x in ((history!['wheelPrizes'] as List?) ?? const []).whereType<Map>())
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.casino_rounded, color: AppColors.purple),
+                    title: Text('${x['label'] ?? ''}'),
+                    subtitle: Text('عجلة الإحالات • ${_date(x['createdAt'])}'),
+                    trailing: (int.tryParse('${x['points'] ?? 0}') ?? 0) > 0 ? Text('+${x['points']}', style: const TextStyle(fontWeight: FontWeight.w800)) : null,
+                  ),
+                if (((history!['items'] as List?) ?? const []).isEmpty && ((history!['wheelPrizes'] as List?) ?? const []).isEmpty)
+                  const Padding(padding: EdgeInsets.all(16), child: Text('لا توجد مكافآت إحالة بعد. ادعُ أصدقاءك لتبدأ.', style: TextStyle(color: AppColors.textMuted))),
+              ],
             ],
           )),
           const SizedBox(height: 10),

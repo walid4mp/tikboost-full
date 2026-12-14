@@ -23,7 +23,8 @@ const clientConfig = asyncHandler(async (_req, res) => {
       ads: publicAds,
       rewards: settings.rewards,
       wheel: settings.wheel,
-      chest: settings.chest,
+      // v1.8: the chest's possible rewards without their weights (chances are never sent to users)
+      chest: { ...settings.chest, rewards: (settings.chest.rewards || []).filter((r) => r.enabled !== false).map(({ weight, ...rest }) => rest) },
       dailyTasks: settings.dailyTasks,
       achievements: settings.achievements,
       levels: settings.levels,

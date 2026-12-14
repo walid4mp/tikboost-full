@@ -34,6 +34,8 @@ function normalizeLuckyConfig(input, defaults) {
     maxTotalSpinsPerUser: int(src.maxTotalSpinsPerUser, 0, 0, 1000000),
     maxExtraSpinsPerDay: int(src.maxExtraSpinsPerDay, 3, 0, 100),
     confettiThreshold: int(src.confettiThreshold, 250, 0, 1000000000),
+    // v1.8: published participation rules (the odds themselves are never sent to users)
+    terms: String(src.terms == null ? E.DEFAULT_TERMS : src.terms).slice(0, 2000),
   };
   if (cfg.startsAt && cfg.endsAt && Date.parse(cfg.endsAt) <= Date.parse(cfg.startsAt)) throw new Error('نهاية الفعالية يجب أن تكون بعد بدايتها');
   return cfg;
@@ -99,16 +101,15 @@ async function userStatus(client, userId, cfg, nowMs, usageRow) {
 /** Segments for this user (what can be won right now) — the app draws exactly these, the server draws among them. */
 async function prizesFor(userId, nowMs = Date.now()) {
   const prizes = await R.loadPrizes(prisma, 'LUCKY');
-  if (!userId) return R.segmentsView(prizes.filter((p) => E.prizeUnavailableReason(p, { nowMs, isVip: false, userId: null, userWins: 0 }) === null), false);
+  if (!userId) return R.segmentsView(prizes.filter((p) => E.prizeUnavailableReason(p, { nowMs, isVip: false, userId: null, userWins: 0 }) === null));
   const { pool } = await R.availableFor(prisma, 'LUCKY', userId, prizes, nowMs);
-  return R.segmentsView(pool, false);
+  return R.segmentsView(pool);
 }
 
-/** Legacy helper (v1.5 callers): every active prize, with its chance. */
+/** Legacy helper (v1.5 callers): every active prize (v1.8: without any chance of winning). */
 async function listPrizes() {
   const prizes = await R.loadPrizes(prisma, 'LUCKY');
-  const pct = E.chancePcts(prizes);
-  return prizes.map((p, i) => R.publicPrize(p, pct[i]));
+  return prizes.map((p) => R.publicPrize(p));
 }
 
 /**
@@ -127,7 +128,7 @@ async function spin(userId, { requestId, useExtraSpin = false, features = null }
       rec.rewardId ? prisma.wheelReward.findUnique({ where: { id: rec.rewardId } }) : null,
     ]);
     return {
-      success: true, replayed: true, prize: R.publicPrize(prize, null), reward: reward ? R.rewardView(reward) : null,
+      success: true, replayed: true, prize: R.publicPrize(prize), reward: reward ? R.rewardView(reward) : null,
       points: String(rec.points), balance: String(user.points), isExtraSpin: rec.isExtraSpin, source: rec.source || (rec.isExtraSpin ? 'EXTRA' : 'DAILY'),
       confetti: Number(rec.points) >= cfg.confettiThreshold || !!(reward && reward.prizeType !== 'POINTS' && reward.prizeType !== 'BONUS_POINTS'),
       status: await userStatus(prisma, userId, cfg, nowMs, usage), vip: await vipStatus(user),
@@ -187,6 +188,7 @@ async function spin(userId, { requestId, useExtraSpin = false, features = null }
         data: {
           id: spinId, userId, prizeId: chosen.id, points: credited, isExtraSpin: source === 'EXTRA', requestId,
           prizeType: E.prizeType(chosen), prizeLabel: chosen.label, rewardId: reward ? reward.id : null, source, creditId: credit ? credit.id : null,
+          drawAudit: chosen._draw || undefined,
         },
       });
       await tx.dailyUsage.update({
@@ -208,12 +210,13 @@ async function spin(userId, { requestId, useExtraSpin = false, features = null }
     throw e;
   }
   if (out.dup) return buildReplay(out.dup);
-  if (out.reward && out.reward.prizeType !== 'POINTS' && out.reward.prizeType !== 'BONUS_POINTS') await R.notifyReward(out.reward);
+  // v1.8: every prize is notified (points too), like the referral wheel
+  if (out.reward) await R.notifyReward(out.reward);
 
   const usage = await getOrCreateDailyUsage(userId);
   const credited = BigInt(out.rec.points);
   return {
-    success: true, replayed: false, prize: R.publicPrize(out.chosen, null), reward: out.reward ? R.rewardView(out.reward) : null,
+    success: true, replayed: false, prize: R.publicPrize(out.chosen), reward: out.reward ? R.rewardView(out.reward) : null,
     points: String(credited), balance: String(out.user.points), isExtraSpin: out.rec.isExtraSpin, source: out.rec.source,
     confetti: Number(credited) >= cfg.confettiThreshold || !!(out.reward && out.reward.prizeType !== 'POINTS' && out.reward.prizeType !== 'BONUS_POINTS'),
     status: await userStatus(prisma, userId, cfg, nowMs, usage), vip: await vipStatus(out.user),

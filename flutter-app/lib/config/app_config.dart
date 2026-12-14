@@ -44,10 +44,10 @@ class AppConfig {
   static String termsUrl = 'https://whsto.com/tikboz/terms/';
   static const String officialSiteUrl = 'https://whsto.com';
 
-  /// Version of THIS build. Keep equal to `version:` in pubspec.yaml (1.7.0+14): the server compares the
+  /// Version of THIS build. Keep equal to `version:` in pubspec.yaml (1.8.0+15): the server compares the
   /// build number to decide an optional or a forced update (GET /app/state?build=).
-  static const String appVersion = '1.7.0';
-  static const int appBuild = 14;
+  static const String appVersion = '1.8.0';
+  static const int appBuild = 15;
 
   /// Where this build is distributed (set at build time): `play` = the Google Play build (AAB), digital goods
   /// are sold ONLY with Google Play Billing and no other payment method is shown (Play payments policy);

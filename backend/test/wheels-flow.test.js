@@ -24,7 +24,8 @@ const iso = (s) => Date.parse(s);
 test.beforeEach(() => T.reset());
 
 async function mkUser(email, extra = {}) {
-  return T.fake.user.create({ data: { email, name: email.split('@')[0], password: 'x', referralCode: `RC${Math.random().toString(36).slice(2, 8).toUpperCase()}`, emailVerified: true, emailVerifiedAt: new Date(), ...extra } });
+  // Every real account is created with its own install id (signup requires deviceId); see the shared-device test below.
+  return T.fake.user.create({ data: { email, name: email.split('@')[0], password: 'x', referralCode: `RC${Math.random().toString(36).slice(2, 8).toUpperCase()}`, deviceId: `dev-${email}-${'x'.repeat(32)}`, emailVerified: true, emailVerifiedAt: new Date(), ...extra } });
 }
 const balance = async (id) => (await T.fake.user.findUnique({ where: { id } })).points;
 
@@ -283,6 +284,20 @@ test('the background sweep never counts unverified, banned, deleted or self refe
   assert.deepEqual([st(ok), st(unverified), st(banned), st(deleted)], ['QUALIFIED', 'PENDING', 'PENDING', 'PENDING']);
   assert.equal((await rw.userCounts(T.fake, boss.id)).qualified, 1);
   assert.equal(await rw.sweepPending(), 0, 'idempotent: nothing is counted twice');
+});
+
+test('v1.8: a referee on the referrer\'s device or with no install of its own is rejected by the sweep, never counted or paid', async () => {
+  const boss = await mkUser('boss@example.com', { deviceId: 'shared-phone-'.padEnd(40, '0') });
+  await addRefPrize();
+  await refConfig({ enabled: true, requiredInvites: 1, schedule: { type: 'ALWAYS' } });
+  const twin = await mkUser('twin@example.com', { deviceId: null });
+  const before = await balance(boss.id);
+  await T.fake.referralInvite.create({ data: { referrerId: boss.id, refereeId: twin.id, status: 'PENDING' } });
+  assert.equal(await rw.sweepPending(), 0);
+  const inv = rows('referralInvite').find((i) => i.refereeId === twin.id);
+  assert.equal(inv.status, 'REJECTED'); assert.equal(inv.rejectReason, 'NO_OWN_DEVICE');
+  assert.equal(await balance(boss.id), before, 'no referral bonus for a rejected invite');
+  assert.equal((await rw.userCounts(T.fake, boss.id)).qualified, 0);
 });
 
 test('17. schedule: closed outside the window, open inside it, honours start/end and the per-round limit', async () => {

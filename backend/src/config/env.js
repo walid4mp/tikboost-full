@@ -28,10 +28,12 @@ module.exports = {
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
   GOOGLE_PLAY_PACKAGE_NAME: process.env.GOOGLE_PLAY_PACKAGE_NAME || 'com.tikboost.wh.app',
   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '',
-  PAYPAL_CLIENT_ID: process.env.PAYPAL_CLIENT_ID || '',
-  PAYPAL_CLIENT_SECRET: process.env.PAYPAL_CLIENT_SECRET || '',
-  PAYPAL_WEBHOOK_ID: process.env.PAYPAL_WEBHOOK_ID || '',
-  PAYPAL_BASE_URL: (process.env.PAYPAL_MODE || 'sandbox').toLowerCase() === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com',
+  // v1.8 Google Play Real-time developer notifications (Pub/Sub push). Configure at least one:
+  //  - GOOGLE_PLAY_RTDN_AUDIENCE: the "audience" set on the authenticated push subscription (OIDC token checked)
+  //  - GOOGLE_PLAY_RTDN_TOKEN: a long random secret appended to the push endpoint as ?token=...
+  GOOGLE_PLAY_RTDN_AUDIENCE: process.env.GOOGLE_PLAY_RTDN_AUDIENCE || '',
+  GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT: process.env.GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT || '',
+  GOOGLE_PLAY_RTDN_TOKEN: process.env.GOOGLE_PLAY_RTDN_TOKEN || '',
   ENABLE_LEGACY_PASSWORD_RESET:
     (process.env.ENABLE_LEGACY_PASSWORD_RESET || 'false') === 'true',
   EMAIL_OTP_TTL_MIN: parseInt(process.env.EMAIL_OTP_TTL_MIN || '10', 10),

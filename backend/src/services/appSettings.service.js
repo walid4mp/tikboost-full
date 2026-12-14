@@ -290,111 +290,14 @@ const DEFAULT_SETTINGS = {
     minQuantity: 10,
     maxQuantity: 100000,
   },
+  // v1.8: Google Play Billing is the ONLY payment method (manual transfer, PayPal, Binance Pay, RedotPay,
+  // BaridiMob and USDT were removed). Old purchase / VIP rows keep their method for history.
   payments: {
+    provider: 'google_play',
+    playBillingOnly: true,
+    methodsSeeded: true,
     methods: [
-      {
-        key: 'baridimob',
-        label: 'BaridiMob',
-        enabled: false,
-        type: 'manual',
-        currency: 'DZD',
-        instructions: 'افتح BaridiMob وحوّل المبلغ إلى الحساب الموضح أدناه، ثم أرسل رقم العملية وصورة الإثبات.',
-        walletAddress: '',
-        accountName: '',
-        externalUrl: '',
-        icon: '📲',
-        logoKey: 'baridimob',
-        minAmountCents: 0,
-        maxAmountCents: 0,
-        feePercent: 0,
-        sortOrder: 0,
-      },
-      {
-        key: 'binance_pay',
-        label: 'Binance Pay',
-        enabled: false,
-        type: 'manual',
-        currency: 'USD',
-        instructions: 'أرسل المبلغ عبر Binance Pay إلى معرف الدفع أو العنوان الموضح أدناه، ثم أرسل رقم العملية وصورة الإثبات.',
-        walletAddress: '',
-        accountName: '',
-        externalUrl: '',
-        icon: '🟡',
-        logoKey: 'binance_pay',
-        minAmountCents: 0,
-        maxAmountCents: 0,
-        feePercent: 0,
-        sortOrder: 1,
-      },
-      {
-        key: 'redotpay',
-        label: 'RedotPay',
-        enabled: false,
-        type: 'manual',
-        currency: 'USD',
-        instructions: 'حوّل المبلغ إلى عنوان RedotPay الموضح أدناه، ثم أرسل رقم العملية وصورة الإثبات.',
-        walletAddress: '',
-        accountName: '',
-        externalUrl: '',
-        icon: '🔴',
-        logoKey: 'redotpay',
-        minAmountCents: 0,
-        maxAmountCents: 0,
-        feePercent: 0,
-        sortOrder: 2,
-      },
-      {
-        key: 'paypal',
-        label: 'PayPal',
-        enabled: false,
-        type: 'manual',
-        currency: 'USD',
-        instructions: 'أرسل المبلغ إلى حساب PayPal الموضح أدناه، ثم أرسل رقم العملية وصورة إثبات الدفع.',
-        walletAddress: '',
-        accountName: '',
-        externalUrl: '',
-        icon: '🔵',
-        logoKey: 'paypal',
-        minAmountCents: 0,
-        maxAmountCents: 0,
-        feePercent: 0,
-        sortOrder: 3,
-      },
-      {
-        key: 'usdt_trc20',
-        label: 'USDT TRC20',
-        enabled: false,
-        type: 'manual',
-        currency: 'USDT',
-        instructions: 'أرسل USDT عبر شبكة TRC20 فقط إلى العنوان الموضح أدناه، ثم أرسل TxID وصورة الإثبات.',
-        walletAddress: '',
-        accountName: '',
-        externalUrl: '',
-        network: 'TRC20',
-        icon: '₮',
-        logoKey: 'usdt_trc20',
-        minAmountCents: 0,
-        maxAmountCents: 0,
-        feePercent: 0,
-        sortOrder: 4,
-      },
-      {
-        key: 'manual_transfer',
-        label: 'تحويل يدوي',
-        enabled: true,
-        type: 'manual',
-        currency: 'USD',
-        instructions: 'حوّل المبلغ ثم أرسل رقم العملية وصورة إثبات التحويل للمراجعة.',
-        walletAddress: '',
-        accountName: '',
-        externalUrl: '',
-        icon: '💳',
-        logoKey: 'manual_transfer',
-        minAmountCents: 0,
-        maxAmountCents: 0,
-        feePercent: 0,
-        sortOrder: 99,
-      },
+      { key: 'google_play', label: 'Google Play', enabled: true, type: 'google_play', currency: 'USD', icon: '▶️', logoKey: 'google_play', sortOrder: 0 },
     ],
   },
   notifications: {
@@ -425,6 +328,9 @@ const DEFAULT_SETTINGS = {
   },
   updates: V16.DEFAULT_UPDATES,
   taskBonus: V16.DEFAULT_TASK_BONUS,
+  // v1.8 admin points policy: limits of ONE manual admin operation (grant / deduct / set), an optional cap on a
+  // balance reached by an admin grant (0 = no cap) and the default validity of temporary points (0 = permanent).
+  pointsPolicy: { minAdjust: 1, maxAdjust: 100000000, maxBalance: 0, defaultExpiryDays: 0 },
   referralProgram: V16.DEFAULT_REFERRAL_PROGRAM,
   features: {
     enableGoogleLogin: env.ENABLE_GOOGLE_LOGIN,
@@ -546,40 +452,9 @@ function normalizeCampaignRules(rules = {}) {
   return { minQuantity, maxQuantity };
 }
 
-function normalizePaymentMethods(methods, seeded = false) {
-  const list = Array.isArray(methods) ? methods : DEFAULT_SETTINGS.payments.methods;
-  const defaultLogoByKey = { baridimob: 'baridimob', binance_pay: 'binance_pay', redotpay: 'redotpay', paypal: 'paypal', usdt_trc20: 'usdt_trc20', manual_transfer: 'manual_transfer' };
-  const normalized = list
-    .map((method, index) => ({
-      key: normalizeString(method?.key, `method_${index + 1}`).toLowerCase().replace(/[^a-z0-9_-]/g, '_'),
-      label: normalizeString(method?.label, normalizeString(method?.key, `Method ${index + 1}`)),
-      enabled: normalizeBool(method?.enabled, true),
-      type: ['manual', 'paypal', 'google_play', 'gateway'].includes(String(method?.type || '').toLowerCase()) ? String(method.type).toLowerCase() : 'manual',
-      description: normalizeString(method?.description, ''),
-      currency: normalizeString(method?.currency, 'USD').toUpperCase().slice(0, 10),
-      instructions: normalizeString(method?.instructions, ''),
-      walletAddress: normalizeString(method?.walletAddress, ''),
-      accountName: normalizeString(method?.accountName, ''),
-      externalUrl: normalizeString(method?.externalUrl, ''),
-      network: normalizeString(method?.network, ''),
-      icon: normalizeString(method?.icon, '💳'),
-      logoKey: normalizeString(method?.logoKey, defaultLogoByKey[String(method?.key || '').toLowerCase()] || ''),
-      minAmountCents: clampInt(method?.minAmountCents, 0, 1000000000, 0),
-      maxAmountCents: clampInt(method?.maxAmountCents, 0, 1000000000, 0),
-      feePercent: clampFloat(method?.feePercent, 0, 100, 0),
-      sortOrder: clampInt(method?.sortOrder, 0, 100000, index),
-    }))
-    .filter((method) => method.key && method.label);
-
-  const base = normalized.length ? normalized : DEFAULT_SETTINGS.payments.methods.slice();
-  const existingKeys = new Set(base.map((item) => item.key));
-  // v1.6: recommended methods are added only until the first save, so an admin can really remove one
-  if (!seeded) {
-    for (const recommended of DEFAULT_SETTINGS.payments.methods) {
-      if (!existingKeys.has(recommended.key)) base.push({ ...recommended });
-    }
-  }
-  return base.sort((a, b) => a.sortOrder - b.sortOrder);
+/** v1.8: whatever was stored, the only method is Google Play (stored manual methods are ignored, not trusted). */
+function normalizePaymentMethods() {
+  return DEFAULT_SETTINGS.payments.methods.map((m) => ({ ...m }));
 }
 
 function normalizeContactLinks(links) {
@@ -719,6 +594,11 @@ function normalizeSettings(input) {
     ? [...new Set(merged.ads.excludedUserIds.map((id) => String(id).trim()).filter(Boolean))].slice(0, 5000)
     : [];
 
+  merged.pointsPolicy = merged.pointsPolicy || {};
+  merged.pointsPolicy.maxAdjust = clampInt(merged.pointsPolicy.maxAdjust, 1, 100000000, 100000000);
+  merged.pointsPolicy.minAdjust = clampInt(merged.pointsPolicy.minAdjust, 1, merged.pointsPolicy.maxAdjust, 1);
+  merged.pointsPolicy.maxBalance = clampInt(merged.pointsPolicy.maxBalance, 0, 1000000000000, 0);
+  merged.pointsPolicy.defaultExpiryDays = clampInt(merged.pointsPolicy.defaultExpiryDays, 0, 3650, 0);
   merged.rewards.signupBonusPoints = clampInt(merged.rewards.signupBonusPoints, 0, 1000000, DEFAULT_SETTINGS.rewards.signupBonusPoints);
   merged.rewards.referralBonusPoints = clampInt(merged.rewards.referralBonusPoints, 0, 1000000, DEFAULT_SETTINGS.rewards.referralBonusPoints);
   merged.rewards.referralNewUserBonusPoints = clampInt(merged.rewards.referralNewUserBonusPoints, 0, 1000000, DEFAULT_SETTINGS.rewards.referralNewUserBonusPoints);
@@ -753,10 +633,8 @@ function normalizeSettings(input) {
   merged.campaignPricing = normalizeCampaignPricing(merged.campaignPricing);
   merged.campaignRewards = normalizeCampaignRewards(merged.campaignRewards);
   merged.campaignRules = normalizeCampaignRules(merged.campaignRules);
-  merged.payments.methods = normalizePaymentMethods(merged.payments?.methods, Boolean(merged.payments?.methodsSeeded));
-  merged.payments.methodsSeeded = true;
-  // v1.6: when true, digital goods (points, VIP) can only be bought with Google Play Billing (Play policy)
-  merged.payments.playBillingOnly = normalizeBool(merged.payments.playBillingOnly, false);
+  // v1.8: Google Play Billing only, for every channel (not an admin switch any more)
+  merged.payments = { provider: 'google_play', playBillingOnly: true, methodsSeeded: true, methods: normalizePaymentMethods() };
   merged.vipPro = merged.vipPro || {};
   merged.vipPro.enabled = normalizeBool(merged.vipPro.enabled, DEFAULT_SETTINGS.vipPro.enabled);
   merged.vipPro.monthlyPriceCents = clampInt(merged.vipPro.monthlyPriceCents, 1, 100000000, DEFAULT_SETTINGS.vipPro.monthlyPriceCents);

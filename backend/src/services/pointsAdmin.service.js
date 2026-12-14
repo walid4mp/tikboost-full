@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const prisma = require('../config/db');
 const { AppError } = require('../utils/errors');
 const { adjustPoints } = require('./points.service');
+const { getSettings } = require('./appSettings.service');
 
 const MAX_SINGLE = 100000000n;
 const ADJUST_TYPES = {
@@ -15,7 +16,10 @@ const ADJUST_TYPES = {
   GIFT: { sign: 1n, reason: 'ADMIN_GRANT', kind: 'ADMIN_GIFT' },
   VIP_REWARD: { sign: 1n, reason: 'ADMIN_GRANT', kind: 'VIP_REWARD' },
   COMPENSATION: { sign: 1n, reason: 'ADMIN_GRANT', kind: 'COMPENSATION' },
+  // v1.8: set the balance to an exact value (the server computes the difference under a row lock)
+  SET: { sign: 0n, reason: 'ADMIN_GRANT', kind: 'ADMIN_SET' },
 };
+const DAY = 86400000;
 
 const big = (v) => {
   try {
@@ -55,10 +59,11 @@ async function userPointsProfile(userId) {
     select: { id: true, name: true, email: true, role: true, status: true, points: true, totalEarned: true, totalSpent: true, vipProUntil: true, vipPlanKey: true, referralCode: true, createdAt: true, deletedAt: true },
   });
   if (!user) throw new AppError('المستخدم غير موجود', 404, 'USER_NOT_FOUND');
-  const [logs, purchases, rewardsAgg] = await Promise.all([
+  const [logs, purchases, rewardsAgg, lots] = await Promise.all([
     prisma.pointLog.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 50 }),
     prisma.purchase.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, status: true, priceCents: true, currency: true, method: true, pointsGiven: true, createdAt: true, approvedAt: true, refundedAt: true, providerRef: true, reference: true } }),
     prisma.pointLog.aggregate({ where: { userId, delta: { gt: 0n }, reason: { notIn: ['PURCHASE', 'REFUND'] } }, _sum: { delta: true } }),
+    prisma.pointLot.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 20 }),
   ]);
   const actorIds = [...new Set(logs.map((l) => l.actorId).filter(Boolean))];
   const actors = actorIds.length ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true, email: true } }) : [];
@@ -69,6 +74,9 @@ async function userPointsProfile(userId) {
     totals: { earned: s(user.totalEarned), used: s(user.totalSpent), rewards: s(rewardsAgg._sum.delta || 0n) },
     logs: logs.map((l) => ({ ...l, delta: s(l.delta), balanceAfter: s(l.balanceAfter), balanceBefore: l.balanceBefore == null ? null : s(l.balanceBefore), actor: l.actorId ? (actorById.get(l.actorId) || { id: l.actorId }) : null })),
     purchases: purchases.map((p) => ({ ...p, pointsGiven: s(p.pointsGiven) })),
+    // v1.8 temporary points (what is left of each grant and when it expires)
+    lots: lots.map((l) => ({ ...l, amount: s(l.amount), remaining: s(l.remaining) })),
+    temporaryRemaining: s(lots.filter((l) => l.status === 'ACTIVE').reduce((a, l) => a + BigInt(l.remaining), 0n)),
   };
 }
 
@@ -76,36 +84,79 @@ async function userPointsProfile(userId) {
  * Adjust ONE user. body: { type: GRANT|DEDUCT|GIFT|VIP_REWARD|COMPENSATION, amount, reason, idempotencyKey }
  * A reason is mandatory. The same idempotency key never pays twice (double click, network retry).
  */
-async function adjustUser({ userId, type, amount, reason, idempotencyKey, actor }) {
-  const def = ADJUST_TYPES[String(type || '').toUpperCase()];
+async function adjustUser({ userId, type, amount, reason, idempotencyKey, actor, expiresInDays = null, expiresAt = null }) {
+  const T = String(type || '').toUpperCase();
+  const def = ADJUST_TYPES[T];
   if (!def) throw new AppError('نوع العملية غير صالح', 400, 'POINTS_BAD_TYPE');
   const n = big(amount);
-  if (n == null || n <= 0n || n > MAX_SINGLE) throw new AppError('أدخل عدداً صحيحاً موجباً (حتى 100,000,000)', 400, 'POINTS_BAD_AMOUNT');
+  if (n == null || (T === 'SET' ? n < 0n : n <= 0n) || n > MAX_SINGLE) throw new AppError('أدخل عدداً صحيحاً موجباً (حتى 100,000,000)', 400, 'POINTS_BAD_AMOUNT');
   const why = String(reason || '').trim();
   if (why.length < 3) throw new AppError('اكتب سبب العملية (3 أحرف على الأقل)', 400, 'POINTS_REASON_REQUIRED');
   const key = String(idempotencyKey || '').trim();
   if (!/^[A-Za-z0-9:_-]{8,120}$/.test(key)) throw new AppError('idempotencyKey مطلوب', 400, 'IDEMPOTENCY_KEY_REQUIRED');
+  const policy = (await getSettings()).pointsPolicy || {};
+
+  // v1.8 temporary points: only for an addition (grant / gift / VIP reward / compensation)
+  let lotExpiry = null;
+  if (expiresAt || expiresInDays || (def.sign > 0n && policy.defaultExpiryDays > 0 && expiresInDays !== 0)) {
+    if (def.sign <= 0n) throw new AppError('الصلاحية المؤقتة متاحة للإضافة فقط', 400, 'POINTS_EXPIRY_ONLY_GRANT');
+    lotExpiry = expiresAt ? new Date(expiresAt) : new Date(Date.now() + Math.round(Number(expiresInDays || policy.defaultExpiryDays)) * DAY);
+    if (Number.isNaN(lotExpiry.getTime()) || lotExpiry <= new Date()) throw new AppError('تاريخ انتهاء الصلاحية يجب أن يكون في المستقبل', 400, 'POINTS_BAD_EXPIRY');
+    if (lotExpiry.getTime() - Date.now() > 3650 * DAY) throw new AppError('الصلاحية القصوى 10 سنوات', 400, 'POINTS_BAD_EXPIRY');
+  }
 
   const target = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, deletedAt: true } });
   if (!target || target.deletedAt) throw new AppError('المستخدم غير موجود', 404, 'USER_NOT_FOUND');
 
-  const delta = def.sign * n;
   let user;
+  let delta;
   try {
-    user = await adjustPoints(userId, delta, def.reason, {
-      kind: def.kind, actorId: actor.id, note: why.slice(0, 500), refType: 'Admin', refId: actor.id,
-      idempotencyKey: `admin:${actor.id}:${key}`,
+    user = await prisma.$transaction(async (tx) => {
+      const prior = await tx.pointLog.findUnique({ where: { idempotencyKey: `admin:${actor.id}:${key}` } });
+      if (prior) {
+        if (prior.userId !== userId) throw new Error('IDEMPOTENCY_KEY_REUSED');
+        delta = BigInt(prior.delta);
+        return Object.assign(await tx.user.findUnique({ where: { id: userId } }), { _log: prior, _duplicate: true });
+      }
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+      const cur = BigInt((await tx.user.findUnique({ where: { id: userId }, select: { points: true } })).points);
+      delta = T === 'SET' ? n - cur : def.sign * n;
+      if (delta === 0n) throw new AppError('الرصيد يساوي القيمة المطلوبة بالفعل', 400, 'POINTS_NO_CHANGE');
+      const size = delta < 0n ? -delta : delta;
+      if (size < BigInt(policy.minAdjust || 1) || size > BigInt(policy.maxAdjust || 100000000)) {
+        throw new AppError(`حجم العملية خارج الحدود المسموحة (${policy.minAdjust || 1} – ${policy.maxAdjust || 100000000})`, 400, 'POINTS_OUT_OF_POLICY');
+      }
+      if (delta > 0n && policy.maxBalance > 0 && cur + delta > BigInt(policy.maxBalance)) {
+        throw new AppError(`الرصيد بعد العملية يتجاوز الحد الأقصى (${policy.maxBalance})`, 400, 'POINTS_MAX_BALANCE');
+      }
+      const out = await adjustPoints(userId, delta, delta > 0n ? 'ADMIN_GRANT' : 'ADMIN_DEDUCT', {
+        kind: def.kind, actorId: actor.id, note: why.slice(0, 500), refType: 'Admin', refId: actor.id,
+        idempotencyKey: `admin:${actor.id}:${key}`,
+      }, tx);
+      if (lotExpiry) {
+        out._lot = await tx.pointLot.create({ data: { userId, amount: delta, remaining: delta, expiresAt: lotExpiry, sourceLogId: out._log.id, actorId: actor.id, reason: why.slice(0, 300) } });
+      }
+      await tx.adminLog.create({ data: { actorId: actor.id, action: `POINTS_${def.kind}`, target: userId, details: { type: T, amount: n.toString(), delta: delta.toString(), reason: why, balanceBefore: s(out._log.balanceBefore), balanceAfter: s(out._log.balanceAfter), logId: out._log.id, expiresAt: lotExpiry ? lotExpiry.toISOString() : null }, ip: actor.lastIp || '' } });
+      return out;
     });
   } catch (err) {
     if (err.message === 'INSUFFICIENT_POINTS') throw new AppError('لا يمكن الخصم: الرصيد أقل من المبلغ', 400, 'INSUFFICIENT_POINTS');
     if (err.message === 'USER_NOT_FOUND') throw new AppError('المستخدم غير موجود', 404, 'USER_NOT_FOUND');
     if (err.message === 'IDEMPOTENCY_KEY_REUSED') throw new AppError('مفتاح العملية مستخدم لمستخدم آخر', 409, 'IDEMPOTENCY_KEY_REUSED');
+    if (err && err.code === 'P2002') { // the same key raced: answer like the winner
+      const prior = await prisma.pointLog.findUnique({ where: { idempotencyKey: `admin:${actor.id}:${key}` } });
+      if (prior && prior.userId === userId) {
+        const u = await prisma.user.findUnique({ where: { id: userId } });
+        return { duplicate: true, balance: s(u.points), log: { ...prior, delta: s(prior.delta), balanceAfter: s(prior.balanceAfter), balanceBefore: s(prior.balanceBefore) } };
+      }
+    }
     throw err;
   }
-  if (!user._duplicate) {
-    await prisma.adminLog.create({ data: { actorId: actor.id, action: `POINTS_${def.kind}`, target: userId, details: { amount: n.toString(), delta: delta.toString(), reason: why, balanceBefore: s(user._log.balanceBefore), balanceAfter: s(user._log.balanceAfter), logId: user._log.id }, ip: actor.lastIp || '' } });
-  }
-  return { duplicate: user._duplicate, balance: s(user.points), log: { ...user._log, delta: s(user._log.delta), balanceAfter: s(user._log.balanceAfter), balanceBefore: s(user._log.balanceBefore) } };
+  return {
+    duplicate: user._duplicate, balance: s(user.points), delta: s(delta),
+    expiresAt: user._lot ? user._lot.expiresAt : null,
+    log: { ...user._log, delta: s(user._log.delta), balanceAfter: s(user._log.balanceAfter), balanceBefore: s(user._log.balanceBefore) },
+  };
 }
 
 /* ------------------------------------------------------------------ group grants */
@@ -270,4 +321,26 @@ async function ledger({ userId, kind, reason, actorId, from, to, page = 1, limit
   };
 }
 
-module.exports = { ADJUST_TYPES, searchUsers, userPointsProfile, adjustUser, audienceWhere, previewBatch, createBatch, processBatch, listBatches, ledger, confirmToken };
+const CSV_COLS = ['createdAt', 'userId', 'userEmail', 'userName', 'delta', 'balanceBefore', 'balanceAfter', 'reason', 'kind', 'refType', 'refId', 'actorId', 'actorEmail', 'note', 'id'];
+const csvCell = (v) => {
+  let t = v == null ? '' : (v instanceof Date ? v.toISOString() : String(v));
+  if (/^[=+\-@\t\r]/.test(t) && !/^-?\d+(\.\d+)?$/.test(t)) t = `'${t}`; // no formula injection when opened in a spreadsheet
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+/** v1.8: the ledger (same filters as the screen) as CSV, at most 50,000 rows, newest first. */
+async function ledgerCsv(filters = {}) {
+  const out = [CSV_COLS.join(',')];
+  let page = 1; let total = 0;
+  for (;;) {
+    const r = await ledger({ ...filters, page, limit: 200 }); // eslint-disable-line no-await-in-loop
+    for (const l of r.items) {
+      out.push([l.createdAt, l.userId, l.user && l.user.email, l.user && l.user.name, l.delta, l.balanceBefore, l.balanceAfter, l.reason, l.kind, l.refType, l.refId, l.actorId, l.actor && l.actor.email, l.note, l.id].map(csvCell).join(','));
+    }
+    total += r.items.length;
+    if (r.items.length < 200 || total >= 50000) break;
+    page += 1;
+  }
+  return { csv: `\uFEFF${out.join('\r\n')}\r\n`, rows: total };
+}
+
+module.exports = { ledgerCsv, ADJUST_TYPES, searchUsers, userPointsProfile, adjustUser, audienceWhere, previewBatch, createBatch, processBatch, listBatches, ledger, confirmToken };

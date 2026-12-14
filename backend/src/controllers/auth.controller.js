@@ -84,6 +84,8 @@ const validateGoogleLogin = [
     .trim()
     .isLength({ min: 10, max: 255 })
     .withMessage('googleId required'),
+  // v1.8: a friend invited with a referral code can also join with Google (the code used to be ignored here)
+  body('referralCode').optional({ values: 'falsy' }).isString().trim().isLength({ min: 4, max: 32 }),
 ];
 
 const validateVerifyEmail = [
@@ -280,27 +282,49 @@ const googleLogin = asyncHandler(async (req, res) => {
       if (priorInstall) throw new AppError('تم استخدام هذا التثبيت لإنشاء حساب من قبل. لا يمكن تكرار مكافأة الترحيب.', 409, 'WELCOME_BONUS_ALREADY_CLAIMED');
     }
     const hash = await bcrypt.hash(`google-${googleId}`, env.BCRYPT_ROUNDS);
+    // v1.8: the referral code (if any) is checked BEFORE the account is created, like the e-mail signup
+    const referral = require('../services/referralWheel.service');
+    const code = req.body.referralCode ? String(req.body.referralCode).trim().toUpperCase() : null;
+    let referrer = null;
+    if (code) {
+      referrer = await prisma.user.findUnique({ where: { referralCode: code } });
+      if (!referrer || referrer.deletedAt) throw new AppError('Referral code is invalid', 400, 'INVALID_REFERRAL_CODE');
+    }
+    const cfg = await referral.getConfig();
+    const notes = [];
 
-    const createdUser = await prisma.user.create({
-      data: {
-        email,
-        password: hash,
-        name: (name || email.split('@')[0]).trim(),
-        role: 'USER',
-        referralCode: randomCode(8),
-        emailVerified: true,
-        emailVerifiedAt: new Date(),
-        authProvider: 'GOOGLE',
-        avatarUrl: null,
-        deviceId: String(deviceId || '').trim().slice(0, 255) || null,
-        lastIp: truthyIp(req),
-        lastLoginAt: new Date(),
-      },
-    });
-
-    await adjustPoints(createdUser.id, BigInt(settings.rewards.signupBonusPoints || 5000), 'SIGNUP_BONUS', {
-      note: 'Google signup bonus',
-    });
+    const createdUser = await prisma.$transaction(async (tx) => {
+      const u = await tx.user.create({
+        data: {
+          email,
+          password: hash,
+          name: (name || email.split('@')[0]).trim(),
+          role: 'USER',
+          referralCode: randomCode(8),
+          referredById: referrer ? referrer.id : null,
+          emailVerified: true,
+          emailVerifiedAt: new Date(),
+          authProvider: 'GOOGLE',
+          avatarUrl: null,
+          deviceId: normalizedDeviceId || null,
+          signupIp: truthyIp(req) || null,
+          lastIp: truthyIp(req),
+          lastLoginAt: new Date(),
+        },
+      });
+      await adjustPoints(u.id, BigInt(settings.rewards.signupBonusPoints || 5000), 'SIGNUP_BONUS', { note: 'Google signup bonus' }, tx);
+      if (referrer) {
+        const invite = await referral.registerInvite(tx, { referrer, referee: u, refereeDeviceId: normalizedDeviceId, refereeIp: truthyIp(req), cfg });
+        if (invite && invite.status !== 'REJECTED') {
+          notes.push([referrer.id, 'صديق جديد انضم 💰', `انضم ${u.name} عبر رابطك.`, 'reward']);
+          const newBonus = BigInt(settings.rewards.referralNewUserBonusPoints || 0);
+          if (newBonus > 0n) await adjustPoints(u.id, newBonus, 'REFERRAL_BONUS', { kind: 'REFERRAL_WELCOME', refType: 'Referrer', refId: referrer.id, idempotencyKey: `ref-welcome:${u.id}`, note: 'Referral welcome bonus' }, tx);
+          await referral.qualifyInviteForReferee(tx, u.id, cfg, notes);
+        }
+      }
+      return u;
+    }, { timeout: 20000, maxWait: 10000 });
+    for (const n of notes) { try { await notify(...n); } catch (_) { /* best effort */ } }
 
     user = await prisma.user.findUnique({ where: { id: createdUser.id } });
   } else {

@@ -38,6 +38,9 @@ async function adjustPoints(userId, delta, reason, extra = {}, client = prisma) 
       throw new Error(exists ? 'INSUFFICIENT_POINTS' : 'USER_NOT_FOUND');
     }
 
+    // v1.8: spending uses temporary points first (the ones that expire soonest), so they are not lost
+    if (d < 0n && extra.kind !== 'POINTS_EXPIRED' && tx.pointLot) await consumeLots(tx, userId, -d);
+
     const user = await tx.user.findUnique({ where: { id: userId } });
     const after = BigInt(user.points);
     const log = await tx.pointLog.create({
@@ -76,4 +79,52 @@ async function adjustPoints(userId, delta, reason, extra = {}, client = prisma) 
   return run(client);
 }
 
-module.exports = { adjustPoints };
+/** Takes `amount` out of the user's ACTIVE temporary lots, soonest expiry first. */
+async function consumeLots(tx, userId, amount) {
+  let left = BigInt(amount);
+  const lots = await tx.pointLot.findMany({ where: { userId, status: 'ACTIVE' }, orderBy: { expiresAt: 'asc' } });
+  for (const lot of lots) {
+    if (left <= 0n) break;
+    const rem = BigInt(lot.remaining);
+    const take = rem < left ? rem : left;
+    if (take <= 0n) continue;
+    await tx.pointLot.update({ where: { id: lot.id }, data: { remaining: rem - take, ...(rem - take === 0n ? { status: 'USED' } : {}) } });
+    left -= take;
+  }
+}
+
+/**
+ * v1.8: temporary points whose validity ended are taken back (only what is still unspent, never below 0) with a
+ * POINTS_EXPIRED ledger row; the lot becomes EXPIRED. Idempotent (ledger key lot-expire:<id>).
+ */
+async function expirePointLots(now = new Date(), { limit = 500 } = {}) {
+  const due = await prisma.pointLot.findMany({ where: { status: 'ACTIVE', expiresAt: { lte: now } }, orderBy: { expiresAt: 'asc' }, take: limit });
+  let expired = 0;
+  for (const lot of due) {
+    const out = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${lot.userId} FOR UPDATE`;
+      const cur = await tx.pointLot.findUnique({ where: { id: lot.id } });
+      if (!cur || cur.status !== 'ACTIVE') return null;
+      const user = await tx.user.findUnique({ where: { id: lot.userId }, select: { points: true } });
+      const rem = BigInt(cur.remaining);
+      const take = user ? (BigInt(user.points) < rem ? BigInt(user.points) : rem) : 0n;
+      let logId = null;
+      if (take > 0n) {
+        const u = await adjustPoints(lot.userId, -take, 'ADMIN_DEDUCT', { kind: 'POINTS_EXPIRED', refType: 'PointLot', refId: lot.id, idempotencyKey: `lot-expire:${lot.id}`, note: 'Temporary points expired' }, tx);
+        logId = u._log.id;
+      }
+      await tx.pointLot.update({ where: { id: lot.id }, data: { status: 'EXPIRED', remaining: 0n, expiredLogId: logId } });
+      return { userId: lot.userId, take };
+    });
+    if (out) {
+      expired += 1;
+      if (out.take > 0n) {
+        const { notify } = require('./notifications.service');
+        await notify(out.userId, '⏳ انتهت صلاحية نقاط', `انتهت صلاحية ${out.take.toString()} نقطة مؤقتة لم تُستخدم.`, 'info', { event: 'POINTS_EXPIRED', lotId: lot.id }).catch(() => {});
+      }
+    }
+  }
+  return expired;
+}
+
+module.exports = { adjustPoints, consumeLots, expirePointLots };

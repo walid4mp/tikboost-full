@@ -5,7 +5,6 @@ const { getSettings, updateSettings } = require('../services/appSettings.service
 const { notify, notifyAdmins } = require('../services/notifications.service');
 const vipService = require('../services/vip.service');
 const R = require('../services/wheelRewards.service');
-const { assertManualPaymentAllowed, clientChannel } = require('../utils/clientChannel');
 
 /** Active VIP discounts won on the wheels (+ the Google Play product to use for each plan, when the admin mapped one). */
 async function activeDiscounts(userId, settings) {
@@ -35,55 +34,14 @@ const status = asyncHandler(async (req, res) => {
     vipPro: {
       enabled: st.enabled, active: st.active, until: st.until, priceCents: settings.vipPro?.monthlyPriceCents ?? 1000, currency: settings.vipPro?.currency ?? 'USD',
       bonusPerTask: settings.taskBonus?.points ?? settings.vipPro?.bonusPerTask ?? 0, priorityBoost: settings.vipPro?.priorityBoost !== false, plans,
-      manualPaymentAllowed: !settings.payments?.playBillingOnly && clientChannel(req) !== 'play',
+      manualPaymentAllowed: false, // v1.8: Google Play only
       latestRequest: latest ? { id: latest.id, status: latest.status, planKey: latest.planKey, createdAt: latest.createdAt, expiresAt: latest.expiresAt } : null,
     },
   });
 });
 
-const subscribe = asyncHandler(async (req, res) => {
-  const settings = await getSettings();
-  if (settings.vipPro?.enabled === false) throw new AppError('VIP PRO غير متاح حالياً', 403);
-  assertManualPaymentAllowed(req, settings, 'اشترك في VIP من خلال Google Play داخل التطبيق.');
-  const planKey = String(req.body?.planKey || '');
-  const plan = (settings.vipPro?.plans || []).find(p => p.key === planKey && p.enabled !== false) || {
-    key: 'vip_monthly', name: 'VIP PRO', priceCents: Number(settings.vipPro?.monthlyPriceCents ?? 1000), durationDays: 30, bonusPerTask: Number(settings.vipPro?.bonusPerTask ?? 5), enabled: true,
-  };
-  const transactionId = String(req.body?.transactionId || req.body?.reference || '').trim().slice(0, 255);
-  const receiptImageData = typeof req.body?.receiptImageData === 'string' ? req.body.receiptImageData.trim() : '';
-  if (receiptImageData && receiptImageData.length > 1900000) throw new AppError('صورة الإثبات كبيرة جداً. اختر صورة أصغر.', 400);
-  if (transactionId) {
-    const duplicate = await prisma.vipSubscription.findFirst({
-      where: { reference: transactionId, status: { in: ['PENDING', 'ACTIVE'] } },
-      select: { id: true },
-    });
-    if (duplicate) throw new AppError('رقم المعاملة مستخدم مسبقاً.', 409);
-  }
-  // v1.7: a VIP discount won on a wheel lowers the price; it is reserved with the request and becomes USED on approval
-  const discountRewardId = req.body?.discountRewardId ? String(req.body.discountRewardId) : null;
-  const row = await prisma.$transaction(async (tx) => {
-    let priceCents = Number(plan.priceCents);
-    const notes = receiptImageData ? { receiptImageData } : {};
-    const id = require('crypto').randomUUID();
-    if (discountRewardId) {
-      const reward = await R.reserveDiscountInTx(tx, { userId: req.user.id, rewardId: discountRewardId, planKey: plan.key, subscriptionId: id });
-      notes.discount = { rewardId: reward.id, pct: reward.discountPct, originalPriceCents: priceCents };
-      priceCents = R.discountedPrice(priceCents, reward.discountPct);
-    }
-    return tx.vipSubscription.create({ data: {
-      id,
-      userId: req.user.id,
-      priceCents,
-      currency: settings.vipPro?.currency || 'USD',
-      method: String(req.body?.method || 'manual_transfer'),
-      reference: transactionId || null,
-      planKey: plan.key,
-      notes: Object.keys(notes).length ? JSON.stringify(notes) : null,
-    } });
-  });
-  await notifyAdmins('👑 طلب VIP PRO جديد', `طلب ${plan.name} من المستخدم ${req.user.email || req.user.id}.`, 'info', { event: 'VIP_SUBSCRIPTION_CREATED', subscriptionId: row.id, userId: req.user.id, planKey: plan.key });
-  res.status(201).json({ success: true, subscription: { id: row.id, status: row.status, reference: row.reference, priceCents: row.priceCents, createdAt: row.createdAt }, plan, instructions: `أرسل إثبات الدفع للدعم، وسيتم تفعيل ${plan.durationDays} يوماً بعد الموافقة.` });
-});
+// v1.8: POST /vip/subscribe (manual payment) was removed — VIP is bought with Google Play only
+// (/api/billing/google-play/verify). Old PENDING requests can still be approved / rejected by an admin below.
 
 const listAdmin = asyncHandler(async (_req, res) => {
   const rows = await prisma.vipSubscription.findMany({ orderBy: { createdAt: 'desc' }, take: 100, include: { user: { select: { id: true, name: true, email: true, vipProUntil: true } } } });
@@ -152,4 +110,4 @@ const claimReward = asyncHandler(async (req, res) => {
   res.json({ success: true, ...r });
 });
 
-module.exports = { status, subscribe, listAdmin, receiptAdmin, actionAdmin, grantAdmin, savePlans, claimReward };
+module.exports = { status, listAdmin, receiptAdmin, actionAdmin, grantAdmin, savePlans, claimReward };

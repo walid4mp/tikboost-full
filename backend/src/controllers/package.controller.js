@@ -1,8 +1,6 @@
 const prisma = require('../config/db');
 const { AppError } = require('../utils/errors');
-const { assertManualPaymentAllowed } = require('../utils/clientChannel');
 const { asyncHandler } = require('../utils/helpers');
-const { getSettings } = require('../services/appSettings.service');
 
 const list = asyncHandler(async (_req, res) => {
   const pkgs = await prisma.pointPackage.findMany({
@@ -15,56 +13,7 @@ const list = asyncHandler(async (_req, res) => {
   });
 });
 
-const purchase = asyncHandler(async (req, res) => {
-  const { packageId, method, reference, transactionId, receiptImageData } = req.body;
-  const selectedMethod = String(method || '').trim().toLowerCase();
-  const settings = await getSettings();
-  // v1.7: the Google Play build never sells points with a manual method (Play payments policy)
-  assertManualPaymentAllowed(req, settings, 'اشترِ النقاط عبر Google Play داخل التطبيق.');
-  const paymentMethod = (settings.payments?.methods || []).find((item) => item.key === selectedMethod && item.enabled !== false);
-  if (!paymentMethod) throw new AppError('طريقة الدفع غير متاحة حالياً. اختر طريقة دفع مفعلة.', 400, 'PAYMENT_METHOD_DISABLED');
-  const pkg = await prisma.pointPackage.findUnique({ where: { id: packageId } });
-  if (!pkg || !pkg.isActive) throw new AppError('Package not available', 404);
-
-  const points = BigInt(pkg.points) + BigInt(pkg.bonusPoints);
-  const tx = String(transactionId || reference || '').trim().slice(0, 255);
-  const receipt = typeof receiptImageData === 'string' ? receiptImageData.trim() : '';
-  if (receipt && receipt.length > 1900000) throw new AppError('صورة الإثبات كبيرة جداً. اختر صورة أصغر.', 400);
-  if (tx) {
-    const duplicate = await prisma.purchase.findFirst({
-      where: { reference: tx, status: { in: ['PENDING', 'APPROVED'] } },
-      select: { id: true, status: true },
-    });
-    if (duplicate) throw new AppError('رقم المعاملة مستخدم مسبقاً.', 409);
-  }
-  const purchaseRow = await prisma.purchase.create({
-    data: {
-      userId: req.user.id,
-      packageId: pkg.id,
-      pointsGiven: points,
-      priceCents: pkg.priceCents,
-      currency: pkg.currency,
-      method: selectedMethod,
-      reference: tx || null,
-      notes: JSON.stringify({
-        receiptImageData: receipt || null,
-        paymentMethod: {
-          key: paymentMethod.key, label: paymentMethod.label, currency: paymentMethod.currency,
-          walletAddress: paymentMethod.walletAddress || '', accountName: paymentMethod.accountName || '',
-          network: paymentMethod.network || '', externalUrl: paymentMethod.externalUrl || '',
-          feePercent: paymentMethod.feePercent || 0,
-        },
-      }),
-      status: 'PENDING',
-    },
-  });
-
-  res.status(201).json({
-    success: true,
-    purchase: { id: purchaseRow.id, status: purchaseRow.status, reference: purchaseRow.reference, createdAt: purchaseRow.createdAt },
-    instructions: 'تم إنشاء الطلب. بعد التحويل، أرسل رقم المعاملة وصورة إثبات الدفع من شاشة الإيداع. سيتم اعتماد الطلب بعد المراجعة.',
-  });
-});
+// v1.8: POST /packages/buy (manual payment) was removed — points are bought with Google Play only.
 
 const mine = asyncHandler(async (req, res) => {
   const rows = await prisma.purchase.findMany({
@@ -153,7 +102,6 @@ function serializePackage(item) {
 
 module.exports = {
   list,
-  purchase,
   mine,
   listAdmin,
   createAdmin,

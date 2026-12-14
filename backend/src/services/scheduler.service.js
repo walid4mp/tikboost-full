@@ -23,6 +23,8 @@ async function tick(now = Date.now()) {
     await require('./vip.service').sweepExpired(new Date(now));
     // v1.7: VIP discounts won on the wheels that were not used in time become EXPIRED
     await require('./wheelRewards.service').sweepExpiredRewards(new Date(now));
+    // v1.8: temporary points granted by an admin expire (unspent part only, with a ledger row)
+    await require('./points.service').expirePointLots(new Date(now));
     // v1.6: resume group grants interrupted by a restart (idempotent per user)
     const prisma = require('../config/db');
     const stale = await prisma.pointBatch.findMany({ where: { status: 'RUNNING', updatedAt: { lt: new Date(now - 10 * 60 * 1000) } }, select: { id: true }, take: 3 });

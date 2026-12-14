@@ -1,45 +1,33 @@
-# tikboost.wh / tikboost.wh Payment System
+# TIKBOZ payment system (v1.8)
 
-## Payment methods
+**Google Play Billing is the only payment method** (Android). It covers points packages, offers and VIP subscriptions.
+Setup and launch checklist: `GOOGLE_PLAY_BILLING_SETUP_AR.md`.
 
-The admin panel now controls these methods from **Settings → Payment Methods**:
+## Removed in v1.8
+These have no UI, no settings and no endpoint left: manual transfer with receipt, PayPal, Binance Pay, RedotPay,
+BaridiMob and USDT TRC20. Old app versions get `410 PAYMENT_METHOD_REMOVED` from these routes:
+- `POST /api/packages/buy`, `/api/packages/paypal/*`
+- `POST /api/vip/subscribe`
+- `POST /api/offers/:id/buy`
+- `POST /api/payments/paypal/webhook`
 
-- BaridiMob — DZD
-- Binance Pay — USD / configured currency
-- RedotPay — USD / configured currency
-- PayPal — USD / configured currency
-- USDT TRC20 — USDT, network TRC20
-- Manual Transfer
+Past transactions are kept untouched. Old `PENDING` manual requests can still be approved or rejected by an admin.
 
-Each method supports:
+## Endpoints
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/billing/google-play/config` | user | product ids (`inapp`, `subs`), `billingAccountId` for `obfuscatedAccountId`, `configured` |
+| POST | `/api/billing/google-play/verify` | user | `{productId, purchaseToken, type?, packageId?, offerId?, planKey?, discountRewardId?}` → 201 granted / 200 already processed / 202 pending |
+| POST | `/api/billing/google-play/restore` | user | `{purchases:[{productId, purchaseToken, type?}]}` |
+| POST | `/api/billing/google-play/rtdn` | Pub/Sub (OIDC or `?token=`) | real-time developer notifications |
+| POST | `/api/packages/google-play/verify`, `/api/vip/google-play/verify` | user | aliases kept for v1.5–v1.7 app builds |
 
-- enable/disable
-- payment identifier/address/email
-- account name
-- external payment URL
-- currency
-- network
-- minimum / maximum amount
-- fee percentage
-- display order
-- user-facing instructions
-- icon
-
-## Purchase flow
-
-1. User selects a points package, VIP plan, or personal offer.
-2. The app displays enabled payment methods from the server.
-3. User sees the configured payment address/instructions.
-4. User submits the transaction ID and payment receipt image.
-5. Backend creates a `PENDING` purchase.
-6. Admin sees the payment in **Payments**, including the method, transaction ID and receipt.
-7. Admin can approve or reject the payment.
-8. Approval credits the configured points/VIP entitlement.
-
-## Personal offers
-
-Personal offers created from the admin panel are now purchasable through the same payment proof flow. The offer purchase is visible in the admin Payments list and keeps the offer title and payment-method snapshot with the order.
-
-## Important
-
-BaridiMob, Binance Pay, RedotPay and USDT TRC20 are implemented as proof-based/manual transfers because their credentials/API capabilities differ. PayPal is also configurable as a payment method and can use a PayPal payment URL/email. Automatic PayPal capture should only be enabled after configuring official PayPal API credentials and verified webhooks on the server.
+## Guarantees (tested in `backend/test/v18-billing.postgres.integration.test.js`)
+- Nothing is granted until the purchase is verified with the Google Play Developer API.
+- The purchase token is stored as a SHA-256 hash, unique per purchase, so it is never granted twice.
+- A purchase bound to another TIKBOZ account is refused.
+- Consumables are consumed and subscriptions are acknowledged only after the grant.
+- RTDN handles renewals, cancellation, on-hold, pause, recovery, expiry, refunds and revocations.
+- `User.vipProUntil` is recomputed from the subscription rows. Free VIP days (wheels, admin) are stored apart, with
+  their `source`, and survive renewals and refunds of the paid subscription.
+- Purchased points are logged as `PURCHASE` in the append-only points ledger, apart from free rewards.

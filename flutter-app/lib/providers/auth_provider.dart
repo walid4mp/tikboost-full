@@ -377,6 +377,7 @@ class AuthProvider extends ChangeNotifier {
     required String name,
     required String googleId,
     required String idToken,
+    String? referralCode,
   }) async {
     final installId = await InstallIdentity.getId();
     final r = await ApiClient.instance.dio.post('/auth/google', data: {
@@ -385,6 +386,8 @@ class AuthProvider extends ChangeNotifier {
       'googleId': googleId,
       'idToken': idToken,
       'deviceId': installId,
+      // v1.8: a new account created with Google is linked to its referrer like an e-mail sign-up
+      if (referralCode != null && referralCode.isNotEmpty) 'referralCode': referralCode,
     });
     final user = AuthUser.fromJson(Map.from(r.data['user']));
     unawaited(_cacheUser(Map.from(r.data['user'])));

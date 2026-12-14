@@ -230,8 +230,8 @@ const systemHealth = asyncHandler(async (_req, res) => {
   }
   if (env.EMAIL_PROVIDER !== 'smtp' && !env.EMAIL_API_KEY) warnings.push({ level: 'warn', text: 'مزود البريد الإلكتروني غير مضبوط (EMAIL_API_KEY).' });
   if (env.SOCKET_CORS_ORIGIN === '*') warnings.push({ level: 'warn', text: 'CORS مفتوح للجميع (SOCKET_CORS_ORIGIN=*).' });
-  if (!env.PAYPAL_CLIENT_ID) warnings.push({ level: 'info', text: 'PayPal غير مضبوط.' });
-  if (!env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) warnings.push({ level: 'info', text: 'التحقق من مشتريات Google Play غير مضبوط.' });
+  if (!env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) warnings.push({ level: 'error', text: 'التحقق من مشتريات Google Play غير مضبوط (GOOGLE_PLAY_SERVICE_ACCOUNT_JSON): لا يمكن بيع النقاط أو VIP.' });
+  if (!env.GOOGLE_PLAY_RTDN_AUDIENCE && !env.GOOGLE_PLAY_RTDN_TOKEN) warnings.push({ level: 'warn', text: 'إشعارات Google Play الفورية (RTDN) غير مضبوطة: التجديد والإلغاء والاسترداد لن تصل تلقائياً.' });
   if (notificationsTotal !== null && notificationsTotal > 500000) {
     warnings.push({ level: 'warn', text: `جدول الإشعارات كبير (${notificationsTotal}). استخدم أمر "حذف الإشعارات القديمة".` });
   }
@@ -250,7 +250,6 @@ const systemHealth = asyncHandler(async (_req, res) => {
     services: {
       firebase: fcm.isConfigured(),
       email: env.EMAIL_PROVIDER === 'smtp' ? !!env.SMTP_HOST : !!env.EMAIL_API_KEY,
-      paypal: !!env.PAYPAL_CLIENT_ID,
       googlePlay: !!env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON,
       googleLogin: !!env.ENABLE_GOOGLE_LOGIN,
     },

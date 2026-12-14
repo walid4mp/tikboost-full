@@ -214,6 +214,11 @@ function scheduleLabel(sch) {
 /* ------------------------------------------------------------------ validation */
 
 /** Normalises & validates the referral wheel config coming from the admin. Throws Error(message) on bad input. */
+/** Published participation rules (shown to users instead of the odds; editable by the admin). */
+const DEFAULT_TERMS = 'تُحدَّد الجائزة على خادم TIKBOZ فقط بسحب عشوائي آمن وفق احتمالات ثابتة يضبطها فريق TIKBOZ، وهي متطابقة لكل المشاركين في الفئة نفسها، '
+  + 'ولا يمكن للتطبيق أو للمستخدم التأثير فيها. تُسجَّل كل نتيجة في سجل غير قابل للتعديل. الجوائز المحدودة الكمية تُسحب من السحب عند نفادها. '
+  + 'تُحتسب الإحالة فقط عند تسجيل صديق جديد على جهاز مختلف وتأكيد بريده واستيفائه الشروط؛ الحسابات المكررة أو الوهمية تُلغى.';
+
 function normalizeReferralConfig(input, previous = {}) {
   const src = { ...previous, ...(input || {}) };
   const bool = (v, d) => (typeof v === 'boolean' ? v : d);
@@ -236,7 +241,9 @@ function normalizeReferralConfig(input, previous = {}) {
   const elig = src.eligibility || {};
   const lb = src.leaderboard || {};
   const cfg = {
-    enabled: bool(src.enabled, false),
+    // v1.8: on by default — an admin who never opened the settings used to leave every user with a "stopped" wheel.
+    // A stored `enabled: false` (an explicit admin choice) is kept as it is.
+    enabled: bool(src.enabled, true),
     requiredInvites: int(src.requiredInvites, 100, 1, 1000000),
     title: String(src.title || 'عجلة الإحالة').slice(0, 80),
     description: String(src.description || '').slice(0, 400),
@@ -268,7 +275,9 @@ function normalizeReferralConfig(input, previous = {}) {
       periodStart: iso(lb.periodStart, 'periodStart'),
       periodEnd: iso(lb.periodEnd, 'periodEnd'),
     },
-    showOdds: bool(src.showOdds, true),
+    // v1.8: the chances of winning are NEVER sent to users (admin panel only). Kept as a constant for old panels.
+    showOdds: false,
+    terms: String(src.terms == null ? DEFAULT_TERMS : src.terms).slice(0, 2000),
     participation: (() => {
       // An older admin screen that only changes "required invites" becomes a single repeating level.
       let partSrc = src.participation;
@@ -439,7 +448,7 @@ function referralConversions(rules, available, last) {
 module.exports = {
   chancePcts, pickWeighted, inviteAccounting,
   isValidTimeZone, zonedToUtc, zonedParts, occurrencesBetween, scheduleState, scheduleLabel,
-  normalizeReferralConfig, SCHEDULE_TYPES,
+  normalizeReferralConfig, SCHEDULE_TYPES, DEFAULT_TERMS,
   // v1.7
   PRIZE_TYPES, LEGACY_TYPES, VIP_POLICIES, AUDIENCES, POINT_TYPES, VIP_TYPES,
   prizeType, prizeUnavailableReason, pctToBasisPoints, validateOdds,

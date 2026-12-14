@@ -9,7 +9,7 @@ const { call } = require('./helpers/http');
 const vip = require('../src/services/vip.service');
 const vipCtrl = require('../src/controllers/vip.controller');
 const payments = require('../src/services/payments.service');
-const paypalCtrl = require('../src/controllers/paypal.controller');
+const billing = require('../src/controllers/billing.controller');
 const { updateSettings } = require('../src/services/appSettings.service');
 
 const rows = (m) => T.fake._state()[m];
@@ -129,41 +129,23 @@ test('PAY 2. refund takes the points back; if already spent, the balance stops a
   assert.equal(again.alreadyProcessed, true);
 });
 
-test('PAY 3. PayPal webhook: bad signature -> rejected, no points; valid -> credited; duplicate event -> not re-processed; wrong amount -> rejected', async () => {
-  const env = require('../src/config/env');
-  Object.assign(env, { PAYPAL_CLIENT_ID: 'cid', PAYPAL_CLIENT_SECRET: 'sec', PAYPAL_WEBHOOK_ID: 'WH-1' });
+test('PAY 3. v1.8: the removed payment methods answer 410 and record nothing (manual, PayPal order/capture/webhook, VIP manual, offers)', async () => {
   const u = await user();
-  const p = await pendingPurchase(u);
-  const realFetch = global.fetch;
-  let verdict = 'FAILURE';
-  global.fetch = async (url) => {
-    if (String(url).includes('/oauth2/token')) return { ok: true, status: 200, json: async () => ({ access_token: 't' }) };
-    return { ok: true, status: 200, json: async () => ({ verification_status: verdict }) };
-  };
-  try {
-    const ev = (id, value = '4.99') => ({ id, event_type: 'PAYMENT.CAPTURE.COMPLETED', resource: { id: `CAP-${id}`, custom_id: p.id, amount: { currency_code: 'USD', value } } });
-    const bad = await call(paypalCtrl.webhook, { body: ev('E1') });
-    assert.equal(bad.status, 400); assert.equal(fresh(u.id).points, 0n);
-    verdict = 'SUCCESS';
-    const wrong = await call(paypalCtrl.webhook, { body: ev('E2', '0.01') });
-    assert.equal(wrong.body.status, 'REJECTED'); assert.equal(fresh(u.id).points, 0n);
-    const ok = await call(paypalCtrl.webhook, { body: ev('E3') });
-    assert.equal(ok.body.status, 'PROCESSED'); assert.equal(fresh(u.id).points, 1000n);
-    const dup = await call(paypalCtrl.webhook, { body: ev('E3') });
-    assert.equal(dup.body.duplicate, true);
-    const otherEventSamePayment = await call(paypalCtrl.webhook, { body: ev('E4') });
-    assert.equal(otherEventSamePayment.status, 200);
-    assert.equal(fresh(u.id).points, 1000n, 'never credited twice');
-    assert.deepEqual(rows('paymentEvent').map((e) => e.status).sort(), ['PROCESSED', 'PROCESSED', 'REJECTED', 'REJECTED']);
-  } finally { global.fetch = realFetch; }
+  const before = { purchases: rows('purchase').length, vip: rows('vipSubscription').length, events: rows('paymentEvent').length };
+  for (const body of [{ packageId: 'x', method: 'baridimob', transactionId: 'T1' }, { method: 'paypal' }, { planKey: 'vip_monthly', method: 'binance_pay' }]) {
+    const r = await call(billing.removed, { user: u, body });
+    assert.equal(r.status, 410); assert.equal(r.body.code, 'PAYMENT_METHOD_REMOVED');
+  }
+  assert.deepEqual({ purchases: rows('purchase').length, vip: rows('vipSubscription').length, events: rows('paymentEvent').length }, before);
 });
 
-test('PAY 4. "Play billing only" blocks manual and PayPal orders for digital goods', async () => {
-  await updateSettings({ payments: { playBillingOnly: true } });
-  const u = await user();
-  const pkgCtrl = require('../src/controllers/package.controller');
-  const r = await call(pkgCtrl.purchase, { user: u, body: { packageId: 'x', method: 'baridimob' } });
-  assert.equal(r.status, 403); assert.equal(r.body.code, 'PLAY_BILLING_ONLY');
-  const v = await call(vipCtrl.subscribe, { user: u, body: { planKey: 'vip_monthly' } });
-  assert.equal(v.status, 403);
+test('PAY 4. v1.8: Google Play is the only payment method, whatever was stored before', async () => {
+  const { getSettings } = require('../src/services/appSettings.service');
+  await updateSettings({ payments: { playBillingOnly: false, methods: [{ key: 'baridimob', label: 'BaridiMob', enabled: true }, { key: 'paypal', label: 'PayPal', enabled: true }] } });
+  const s = await getSettings();
+  assert.equal(s.payments.playBillingOnly, true);
+  assert.deepEqual(s.payments.methods.map((m) => m.key), ['google_play']);
+  const st = await call(vipCtrl.status, { user: await user(), method: 'GET' });
+  assert.equal(st.body.vipPro.manualPaymentAllowed, false);
+  assert.equal(typeof vipCtrl.subscribe, 'undefined', 'the manual VIP request handler is gone');
 });

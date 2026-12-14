@@ -119,7 +119,7 @@ void main() {
   test('the build says which channel it was made for (Play by default)', () {
     expect(AppConfig.distributionChannel, anyOf('play', 'direct'));
     expect(AppConfig.isPlayBuild, AppConfig.distributionChannel != 'direct');
-    expect(AppConfig.appBuild, 14);
+    expect(AppConfig.appBuild, 15);
   });
 
   group('wheel geometry: the wheel stops on the segment the server chose', () {

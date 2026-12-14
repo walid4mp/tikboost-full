@@ -59,7 +59,7 @@
       <div class="nav-group">المال والمبيعات</div>
       <button data-page="paymentsV16" class="nav-btn"><i>🧾</i> المعاملات والمدفوعات</button>
       <button data-page="purchases" class="nav-btn"><i>💳</i> طلبات الدفع اليدوي</button>
-      <button data-page="paymentSettings" class="nav-btn"><i>🏦</i> طرق الدفع</button>
+      <button data-page="paymentSettings" class="nav-btn"><i>▶️</i> الدفع (Google Play)</button>
       <button data-page="packages"  class="nav-btn"><i>📦</i> الباقات</button>
       <button data-page="offers"    class="nav-btn"><i>🎁</i> العروض</button>
       <button data-page="vipAdmin" class="nav-btn"><i>👑</i> إدارة VIP</button>
@@ -173,18 +173,12 @@
       </div>
     </section>
 
-    <!-- PAYMENT SETTINGS -->
+    <!-- PAYMENT SETTINGS (v1.8: Google Play Billing only) -->
     <section class="page hidden" data-page="paymentSettings">
       <div class="card form-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-          <div>
-            <h2 style="margin:0">🏦 طرق الدفع</h2>
-            <p class="muted">تحكم كامل في BaridiMob وBinance Pay وRedotPay وPayPal وUSDT TRC20 والتحويل اليدوي. فعّل الطريقة، ضع رقم/عنوان الدفع، العملة، الشبكة، الحدود والرسوم والتعليمات. طلبات الشراء وإثباتات الدفع تظهر في قسم المدفوعات.</p>
-          </div>
-          <button id="paymentMethodAdd" class="primary">+ إضافة طريقة</button>
-        </div>
-        <div id="paymentMethodsEditor" style="margin-top:16px"></div>
-        <button id="paymentSettingsSave" class="primary" style="margin-top:12px">حفظ طرق الدفع</button>
+        <h2 style="margin:0">▶️ الدفع عبر Google Play فقط</h2>
+        <p class="muted">منذ الإصدار 1.8 أصبح Google Play Billing طريقة الدفع الوحيدة لشراء النقاط واشتراكات VIP والعروض. أُزيلت طرق الدفع الأخرى (التحويل اليدوي، PayPal، Binance Pay، RedotPay، BaridiMob، USDT) من التطبيق والخادم، وبقيت سجلاتها القديمة محفوظة في «المدفوعات».</p>
+        <div id="paymentMethodsEditor" style="margin-top:16px"><div class="muted">…</div></div>
       </div>
     </section>
 
@@ -559,6 +553,7 @@
           <div><label>السعر الجديد (بالدولار)</label><input id="offerNewPrice" type="number" min="0" step="0.01" /></div>
           <div><label>نسبة الخصم %</label><input id="offerDiscount" type="number" min="0" max="100" /></div>
           <div><label>الباقة المرتبطة</label><select id="offerPackageId"><option value="">بدون باقة</option></select></div>
+          <div><label>معرّف منتج Google Play (منتج داخل التطبيق بسعر العرض)</label><input id="offerPlayProductId" dir="ltr" placeholder="مثال: points_1000_offer" pattern="[a-z0-9][a-z0-9_.]*" maxlength="139" /><small class="muted">الشراء يتم عبر Google Play فقط؛ اتركه فارغاً لعرض لا يُشترى.</small></div>
           <div><label>الترتيب</label><input id="offerSort" type="number" min="0" value="0" /></div>
           <div><label>الجنس المستهدف</label>
             <select id="offerGender"><option>ALL</option><option>MALE</option><option>FEMALE</option></select>

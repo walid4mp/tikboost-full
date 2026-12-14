@@ -59,12 +59,31 @@ async function registerInvite(client, { referrer, referee, refereeDeviceId, refe
   return client.referralInvite.create({ data: { referrerId: referrer.id, refereeId: referee.id, status, rejectReason } });
 }
 
-/** Evaluates the admin conditions for one PENDING invite and atomically promotes it to QUALIFIED. */
-async function qualifyInvite(client, invite, cfg, now = new Date()) {
+/**
+ * Evaluates the admin conditions for one PENDING invite and atomically promotes it to QUALIFIED.
+ *
+ * v1.8 anti-abuse: the referee must have claimed an install id at e-mail verification (one account per install —
+ * a batch of signups made on one phone gives a single device, so only one of them can ever qualify) and that install
+ * must not be the referrer's own. A referral that fails these hard rules is REJECTED (it can never be paid).
+ *
+ * v1.8: the per-referral bonus (rewards.referralBonusPoints) is paid HERE, once, when the friend really meets the
+ * conditions — not at sign-up. Idempotency key `ref-bonus:<refereeId>` (+ the v1.6 ledger check for bonuses paid
+ * before v1.8) makes a second payment impossible. `notes` (optional array) receives the notification to send after
+ * the transaction commits.
+ */
+async function qualifyInvite(client, invite, cfg, now = new Date(), notes = null) {
   if (!invite || invite.status !== 'PENDING') return false;
   const referee = await client.user.findUnique({ where: { id: invite.refereeId } });
   if (!referee || referee.deletedAt || !referee.emailVerified || referee.status === 'BANNED') return false;
   if (invite.referrerId === invite.refereeId) return false;
+  const referrer = await client.user.findUnique({ where: { id: invite.referrerId }, select: { id: true, deviceId: true, deletedAt: true, status: true } });
+  const reject = async (reason) => {
+    await client.referralInvite.updateMany({ where: { id: invite.id, status: 'PENDING' }, data: { status: 'REJECTED', rejectReason: reason } });
+    return false;
+  };
+  if (!referrer || referrer.deletedAt || referrer.status === 'BANNED') return reject('REFERRER_UNAVAILABLE');
+  if (!referee.deviceId) return reject('NO_OWN_DEVICE'); // the install was already used by another account
+  if (cfg.eligibility.blockSameDevice && referrer.deviceId && referrer.deviceId === referee.deviceId) return reject('SAME_DEVICE');
   const need = cfg.eligibility;
   if (need.minAccountAgeHours > 0) {
     const since = referee.emailVerifiedAt || referee.createdAt;
@@ -79,6 +98,7 @@ async function qualifyInvite(client, invite, cfg, now = new Date()) {
     data: { status: 'QUALIFIED', qualifiedAt: now },
   });
   if (upd.count === 1) {
+    await payReferralBonus(client, invite, referee, notes);
     // v1.6 milestone rewards (5 / 10 / 50 ... set by the admin), paid once per user and milestone
     try {
       // eslint-disable-next-line global-require
@@ -88,18 +108,46 @@ async function qualifyInvite(client, invite, cfg, now = new Date()) {
   return upd.count === 1;
 }
 
+/** The per-qualified-referral bonus of the referrer (once per referee). */
+async function payReferralBonus(client, invite, referee, notes) {
+  // eslint-disable-next-line global-require
+  const { getSettings } = require('./appSettings.service');
+  const settings = await getSettings();
+  const bonus = settings.referralProgram?.perQualifiedEnabled === false ? 0n : BigInt(settings.rewards.referralBonusPoints || 0);
+  // bonuses paid at verification by versions before v1.8 have no idempotency key: never pay those twice
+  const legacy = await client.pointLog.findFirst({ where: { userId: invite.referrerId, reason: 'REFERRAL_BONUS', refType: 'User', refId: referee.id }, select: { id: true } });
+  if (!legacy && bonus > 0n) {
+    const run = (tx) => adjustPoints(invite.referrerId, bonus, 'REFERRAL_BONUS', {
+      kind: 'REFERRAL_QUALIFIED', refType: 'User', refId: referee.id, idempotencyKey: `ref-bonus:${referee.id}`,
+      note: 'Qualified referral',
+    }, tx);
+    await run(client);
+  }
+  const msg = [invite.referrerId, '🎉 إحالة مؤهلة', bonus > 0n && !legacy
+    ? `أكمل ${referee.name} شروط الإحالة وحصلت على ${bonus} نقطة.`
+    : `أكمل ${referee.name} شروط الإحالة. تحقق من مشاركاتك في عجلة الإحالات.`, 'reward', { event: 'REFERRAL_QUALIFIED' }];
+  if (Array.isArray(notes)) notes.push(msg);
+}
+
 /** Called after e-mail verification (same transaction client) and by the periodic sweep. */
-async function qualifyInviteForReferee(client, refereeId, cfg) {
+async function qualifyInviteForReferee(client, refereeId, cfg, notes = null) {
   const invite = await client.referralInvite.findUnique({ where: { refereeId } });
-  return qualifyInvite(client, invite, cfg);
+  return qualifyInvite(client, invite, cfg, new Date(), notes);
 }
 
 async function sweepPending(limit = 200) {
   const cfg = await getConfig();
   const pending = await prisma.referralInvite.findMany({ where: { status: 'PENDING' }, orderBy: { createdAt: 'asc' }, take: limit });
   let promoted = 0;
+  // eslint-disable-next-line global-require
+  const { notify } = require('./notifications.service');
   for (const inv of pending) {
-    try { if (await qualifyInvite(prisma, inv, cfg)) promoted += 1; } catch (e) { console.warn('[referral] sweep error:', e.message); }
+    const notes = [];
+    try {
+      const ok = await prisma.$transaction((tx) => qualifyInvite(tx, inv, cfg, new Date(), notes), { timeout: 15000, maxWait: 10000 });
+      if (ok) promoted += 1;
+    } catch (e) { console.warn('[referral] sweep error:', e.message); continue; }
+    for (const n of notes) { try { await notify(...n); } catch (_) { /* best effort */ } }
   }
   return promoted;
 }
@@ -130,9 +178,10 @@ async function userCounts(client, userId) {
   };
 }
 
-// v1.5 shape kept for callers that only need the basic fields (the app now receives wheelRewards.publicPrize)
-function publicPrize(p, chancePct) {
-  return { id: p.id, label: p.label, points: String(p.points), type: p.type || 'POINTS', giftText: p.giftText || null, color: p.color, chancePct };
+// v1.5 shape kept for callers that only need the basic fields (the app now receives wheelRewards.publicPrize).
+// v1.8: no chance of winning, ever.
+function publicPrize(p) {
+  return { id: p.id, label: p.label, points: String(p.points), type: p.type || 'POINTS', giftText: p.giftText || null, color: p.color };
 }
 
 async function activePrizes(client = prisma) {
@@ -329,10 +378,10 @@ async function status(userId, now = Date.now()) {
   const me = await buildMe(prisma, userId, cfg, sched, sync);
   return {
     success: true, enabled: cfg.enabled,
-    config: { requiredInvites: cfg.requiredInvites, title: cfg.title, description: cfg.description, showOdds: cfg.showOdds },
+    config: { requiredInvites: cfg.requiredInvites, title: cfg.title, description: cfg.description, terms: cfg.terms },
     participation: participationView(cfg),
     schedule: sched, me,
-    prizes: R.segmentsView(pool, cfg.showOdds),
+    prizes: R.segmentsView(pool),
     leaderboard: await leaderboardView(cfg, userId, { hasSpun: me.spinsCount > 0 }),
   };
 }
@@ -353,7 +402,7 @@ async function spin(userId, requestId, now = Date.now(), features = null) {
       rec.rewardId ? prisma.wheelReward.findUnique({ where: { id: rec.rewardId } }) : null,
     ]);
     const sched = scheduleView(cfg, now);
-    return { success: true, replayed: true, prize: R.publicPrize(prize, null), reward: reward ? R.rewardView(reward) : null, points: String(rec.points), balance: String(user.points), me: await buildMe(prisma, userId, cfg, sched, null) };
+    return { success: true, replayed: true, prize: R.publicPrize(prize), reward: reward ? R.rewardView(reward) : null, points: String(rec.points), balance: String(user.points), me: await buildMe(prisma, userId, cfg, sched, null) };
   };
 
   const prior = await prisma.referralSpin.findUnique({ where: { requestId } });
@@ -401,6 +450,7 @@ async function spin(userId, requestId, now = Date.now(), features = null) {
         data: {
           id: spinId, userId, prizeId: chosen.id, prizeLabel: chosen.label, points: credited, invitesConsumed: share, roundKey: s.roundKey, requestId,
           prizeType: E.prizeType(chosen), rewardId: reward ? reward.id : null, creditId: credit.id,
+          drawAudit: chosen._draw || undefined,
         },
       });
       const user = await tx.user.findUnique({ where: { id: userId } });
@@ -421,7 +471,7 @@ async function spin(userId, requestId, now = Date.now(), features = null) {
   // eslint-disable-next-line global-require
   try { vip = await require('./vip.service').statusFor(out.user); } catch (_) { vip = null; }
   return {
-    success: true, replayed: false, prize: R.publicPrize(out.chosen, null), reward: out.reward ? R.rewardView(out.reward) : null,
+    success: true, replayed: false, prize: R.publicPrize(out.chosen), reward: out.reward ? R.rewardView(out.reward) : null,
     points: String(out.rec.points), balance: String(out.user.points), me: await buildMe(prisma, userId, cfg, sched, sync), vip,
   };
 }

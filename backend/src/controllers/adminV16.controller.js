@@ -165,10 +165,11 @@ const pointsProfile = asyncHandler(async (req, res) => {
 });
 const pointsAdjust = asyncHandler(async (req, res) => {
   const b = req.body || {};
-  const r = await pointsAdmin.adjustUser({ userId: req.params.id, type: b.type, amount: b.amount, reason: b.reason, idempotencyKey: b.idempotencyKey, actor: req.user });
+  const r = await pointsAdmin.adjustUser({ userId: req.params.id, type: b.type, amount: b.amount, reason: b.reason, idempotencyKey: b.idempotencyKey, actor: req.user, expiresInDays: b.expiresInDays == null || b.expiresInDays === '' ? null : Number(b.expiresInDays), expiresAt: b.expiresAt || null });
   if (!r.duplicate && b.notify !== false) {
     const plus = !String(r.log.delta).startsWith('-');
-    await notify(req.params.id, plus ? '🎁 نقاط من الإدارة' : '⚙️ تعديل رصيد', plus ? `تمت إضافة ${r.log.delta} نقطة إلى حسابك.` : `تم خصم ${String(r.log.delta).slice(1)} نقطة من حسابك. السبب: ${String(b.reason || '').slice(0, 120)}`, 'reward').catch(() => {});
+    const until = r.expiresAt ? ` (صالحة حتى ${new Date(r.expiresAt).toISOString().slice(0, 10)})` : '';
+    await notify(req.params.id, plus ? '🎁 نقاط من الإدارة' : '⚙️ تعديل رصيد', plus ? `تمت إضافة ${r.log.delta} نقطة إلى حسابك${until}.` : `تم خصم ${String(r.log.delta).slice(1)} نقطة من حسابك. السبب: ${String(b.reason || '').slice(0, 120)}`, 'reward').catch(() => {});
   }
   res.json({ success: true, ...r });
 });
@@ -196,6 +197,47 @@ const pointsBatchResume = asyncHandler(async (req, res) => {
 const pointsLedger = asyncHandler(async (req, res) => {
   res.json({ success: true, ...(await pointsAdmin.ledger(req.query)) });
 });
+/** v1.8: GET /points/ledger/export — the ledger as CSV (same filters), audited. */
+const pointsLedgerExport = asyncHandler(async (req, res) => {
+  const { csv, rows } = await pointsAdmin.ledgerCsv(req.query || {});
+  await audit(req.user, 'POINTS_LEDGER_EXPORT', null, { rows, filters: req.query || {} });
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="tikboz-points-ledger-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(csv);
+});
+
+/**
+ * v1.8: GET/PUT /points/settings — every points value of the app in one place (saved in the database, applied at
+ * once): starting balance, referral points, wheel / task / VIP rewards and the admin points policy.
+ */
+function rewardsView(s) {
+  return {
+    rewards: { signupBonusPoints: s.rewards.signupBonusPoints, referralBonusPoints: s.rewards.referralBonusPoints, referralNewUserBonusPoints: s.rewards.referralNewUserBonusPoints, loginRewardPoints: s.rewards.loginRewardPoints, pointsPerRewardedAd: s.rewards.pointsPerRewardedAd, dailyRewardAdsLimit: s.rewards.dailyRewardAdsLimit },
+    taskBonus: s.taskBonus,
+    vipRewards: s.vipPro.rewards || {},
+    pointsPolicy: s.pointsPolicy,
+  };
+}
+const getPointsSettings = asyncHandler(async (_req, res) => {
+  res.json({ success: true, ...rewardsView(await getSettings()) });
+});
+const putPointsSettings = asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const before = rewardsView(await getSettings());
+  const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] !== undefined).map((k) => [k, o[k]]));
+  const patch = {};
+  if (b.rewards) patch.rewards = pick(b.rewards, ['signupBonusPoints', 'referralBonusPoints', 'referralNewUserBonusPoints', 'loginRewardPoints', 'pointsPerRewardedAd', 'dailyRewardAdsLimit']);
+  if (b.taskBonus) patch.taskBonus = b.taskBonus;
+  if (b.vipRewards) patch.vipPro = { rewards: pick(b.vipRewards, ['dailyPoints', 'loginPoints', 'renewalPoints', 'grantGiftPoints']) };
+  if (b.pointsPolicy) patch.pointsPolicy = pick(b.pointsPolicy, ['minAdjust', 'maxAdjust', 'maxBalance', 'defaultExpiryDays']);
+  for (const [k, v] of Object.entries({ ...(patch.rewards || {}), ...((patch.vipPro && patch.vipPro.rewards) || {}), ...(patch.pointsPolicy || {}) })) {
+    if (!/^\d{1,13}$/.test(String(v).trim())) throw new AppError(`قيمة غير صالحة: ${k}`, 400, 'POINTS_SETTINGS_INVALID');
+  }
+  const after = rewardsView(await updateSettings(patch));
+  await audit(req.user, 'POINTS_SETTINGS_UPDATE', null, { before, after });
+  res.json({ success: true, ...after });
+});
+
 const getTaskBonus = asyncHandler(async (_req, res) => {
   const s = await getSettings();
   res.json({ success: true, taskBonus: s.taskBonus, vipPlans: (s.vipPro.plans || []).map((p) => ({ key: p.key, name: p.name, bonusPerTask: p.bonusPerTask })) });
@@ -295,26 +337,26 @@ const putVipSettings = asyncHandler(async (req, res) => {
 });
 
 /* ------------------------------------------------------------------ payments */
+/** v1.8: Google Play Billing is the only payment method — this shows its server configuration (no secrets). */
 const getPaymentMethods = asyncHandler(async (_req, res) => {
   const s = await getSettings();
   const env = require('../config/env');
+  const gp = require('../services/googlePlay.service');
   res.json({
     success: true,
     payments: s.payments,
     providers: {
-      google_play: { configured: Boolean(process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON), packageName: env.GOOGLE_PLAY_PACKAGE_NAME },
-      paypal: { configured: Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET), mode: /sandbox/.test(String(env.PAYPAL_BASE_URL)) ? 'sandbox' : 'live', webhook: Boolean(process.env.PAYPAL_WEBHOOK_ID) },
+      google_play: {
+        configured: gp.isConfigured(), packageName: env.GOOGLE_PLAY_PACKAGE_NAME,
+        rtdn: { configured: Boolean(env.GOOGLE_PLAY_RTDN_AUDIENCE || env.GOOGLE_PLAY_RTDN_TOKEN), mode: env.GOOGLE_PLAY_RTDN_AUDIENCE ? 'oidc' : (env.GOOGLE_PLAY_RTDN_TOKEN ? 'token' : null), endpoint: `${env.APP_URL}/api/billing/google-play/rtdn` },
+      },
     },
+    removed: ['manual_transfer', 'paypal', 'binance_pay', 'redotpay', 'baridimob', 'usdt_trc20'],
   });
 });
-const putPaymentMethods = asyncHandler(async (req, res) => {
-  const b = req.body || {};
-  const patch = { payments: {} };
-  if (Array.isArray(b.methods)) patch.payments.methods = b.methods;
-  if (b.playBillingOnly !== undefined) patch.payments.playBillingOnly = Boolean(b.playBillingOnly);
-  const s = await updateSettings(patch);
-  await audit(req.user, 'PAYMENT_METHODS_UPDATE', null, { methods: s.payments.methods.map((m) => ({ key: m.key, enabled: m.enabled, currency: m.currency, minAmountCents: m.minAmountCents, maxAmountCents: m.maxAmountCents, feePercent: m.feePercent })), playBillingOnly: s.payments.playBillingOnly });
-  res.json({ success: true, payments: s.payments });
+/** v1.8: other payment methods were removed: nothing can be re-enabled from the panel. */
+const putPaymentMethods = asyncHandler(async () => {
+  throw new AppError('طرق الدفع الأخرى أُزيلت. Google Play هو طريقة الدفع الوحيدة.', 410, 'PAYMENT_METHOD_REMOVED');
 });
 const paymentTransactions = asyncHandler(async (req, res) => {
   res.json({ success: true, ...(await payments.listTransactions(req.query)) });
@@ -356,6 +398,7 @@ module.exports = {
   me, getLinks, putLinks, checkLinkHandler,
   getMaintenance, putMaintenance, maintenanceHistory, getUpdates, putUpdates, createRelease,
   emailStatus, emailTest, emailLogs,
+  pointsLedgerExport, getPointsSettings, putPointsSettings,
   pointsSearch, pointsProfile, pointsAdjust, pointsBulkPreview, pointsBulkCreate, pointsBatches, pointsBatch, pointsBatchResume, pointsLedger, getTaskBonus, putTaskBonus,
   referralView, referralAdjust, referralAdjustments, getReferralProgram, putReferralProgram,
   vipSubscribers, vipUser, vipAction, getVipSettings, putVipSettings,

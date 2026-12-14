@@ -163,7 +163,7 @@ function switchPage(name) {
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('hidden', p.dataset.page !== name));
   document.getElementById('pageTitle').textContent = ({
     dashboard: 'الإحصائيات', users: 'المستخدمون', campaigns: 'الحملات',
-    purchases: 'المدفوعات', paymentSettings: 'طرق الدفع', reports: 'البلاغات', notify: 'مركز الإشعارات', health: 'صحة النظام', commands: 'مركز الأوامر',
+    purchases: 'المدفوعات', paymentSettings: 'الدفع (Google Play)', reports: 'البلاغات', notify: 'مركز الإشعارات', health: 'صحة النظام', commands: 'مركز الأوامر',
     logs: 'سجلات الإدارة', rewards: 'الإعلانات والمكافآت', packages: 'الباقات', offers: 'العروض', adAnalytics: 'إحصائيات الإعلانات', vip: 'VIP PRO', admins: 'إدارة المدراء', passwordResets: 'استعادة كلمات المرور', wheels: 'إدارة العجلات والمسابقات',
   })[name] || window.V16?.title(name) || '';
   if (window.V16?.title(name)) { window.V16.load(name); if (window.innerWidth <= 980) sidebar.classList.remove('open'); return; }
@@ -426,78 +426,21 @@ async function loadCampaigns() {
   } catch (e) { toast(e.message, 'err'); }
 }
 
-// ===== Payment Methods =====
-function paymentMethodRow(method, index) {
-  const m = method || {};
-  return `<div class="card payment-method-row" style="padding:14px;margin-bottom:10px">
-    <div class="grid-2 contact-grid">
-      <div><label>المعرف</label><input class="pm-key" value="${esc(m.key || `method_${index+1}`)}" placeholder="baridimob"></div>
-      <div><label>الاسم الظاهر</label><input class="pm-label" value="${esc(m.label || '')}" placeholder="BaridiMob"></div>
-      <div><label>العملة</label><input class="pm-currency" value="${esc(m.currency || 'USD')}" placeholder="DZD / USD / USDT"></div>
-      <div><label>نوع الدفع</label><select class="pm-type"><option value="manual" ${(m.type || 'manual')==='manual'?'selected':''}>تحويل يدوي + إثبات</option><option value="paypal" ${(m.type || '')==='paypal'?'selected':''}>PayPal</option></select></div>
-      <div><label>الأيقونة الاحتياطية</label><input class="pm-icon" value="${esc(m.icon || '💳')}" placeholder="💳"></div>
-      <div><label>صورة الوسيلة</label><select class="pm-logo"><option value="">بدون صورة</option><option value="baridimob" ${m.logoKey==='baridimob'?'selected':''}>BaridiMob</option><option value="binance_pay" ${m.logoKey==='binance_pay'?'selected':''}>Binance Pay</option><option value="redotpay" ${m.logoKey==='redotpay'?'selected':''}>RedotPay</option><option value="paypal" ${m.logoKey==='paypal'?'selected':''}>PayPal</option><option value="usdt_trc20" ${m.logoKey==='usdt_trc20'?'selected':''}>USDT TRC20</option><option value="manual_transfer" ${m.logoKey==='manual_transfer'?'selected':''}>Manual</option></select></div>
-      <div><label>رقم / عنوان / بريد الدفع</label><input class="pm-address" value="${esc(m.walletAddress || '')}" placeholder="رقم BaridiMob / Binance ID / PayPal Email / USDT Address"></div>
-      <div><label>اسم الحساب</label><input class="pm-account" value="${esc(m.accountName || '')}" placeholder="اسم المستفيد"></div>
-      <div><label>رابط الدفع الخارجي (اختياري)</label><input class="pm-url" value="${esc(m.externalUrl || '')}" placeholder="https://paypal.me/..."></div>
-      <div><label>الشبكة (للعملات الرقمية)</label><input class="pm-network" value="${esc(m.network || '')}" placeholder="TRC20"></div>
-      <div><label>الترتيب</label><input class="pm-sort" type="number" min="0" value="${Number.isFinite(Number(m.sortOrder)) ? Number(m.sortOrder) : index}"></div>
-      <div><label>الحد الأدنى</label><input class="pm-min" type="number" min="0" step="0.01" value="${m.minAmountCents ? Number(m.minAmountCents)/100 : 0}"></div>
-      <div><label>الحد الأقصى (0 = بدون حد)</label><input class="pm-max" type="number" min="0" step="0.01" value="${m.maxAmountCents ? Number(m.maxAmountCents)/100 : 0}"></div>
-      <div><label>رسوم %</label><input class="pm-fee" type="number" min="0" max="100" step="0.01" value="${m.feePercent || 0}"></div>
-      <div style="grid-column:1/-1"><label>تعليمات الدفع للمستخدم</label><textarea class="pm-instructions" rows="3">${esc(m.instructions || '')}</textarea></div>
-    </div>
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px">
-      <label><input class="pm-enabled" type="checkbox" ${m.enabled !== false ? 'checked' : ''}> مفعلة للمستخدمين</label>
-      <button type="button" class="danger payment-remove">حذف</button>
-    </div>
-  </div>`;
-}
-function readPaymentMethodsEditor() {
-  return [...document.querySelectorAll('#paymentMethodsEditor .payment-method-row')].map(row => ({
-    key: row.querySelector('.pm-key').value.trim().toLowerCase(),
-    label: row.querySelector('.pm-label').value.trim(),
-    icon: row.querySelector('.pm-icon').value.trim(),
-    logoKey: row.querySelector('.pm-logo')?.value || '',
-    type: row.querySelector('.pm-type').value,
-    currency: row.querySelector('.pm-currency').value.trim().toUpperCase() || 'USD',
-    walletAddress: row.querySelector('.pm-address').value.trim(),
-    accountName: row.querySelector('.pm-account').value.trim(),
-    externalUrl: row.querySelector('.pm-url').value.trim(),
-    network: row.querySelector('.pm-network').value.trim(),
-    sortOrder: Math.max(0, Number(row.querySelector('.pm-sort').value || 0)),
-    minAmountCents: Math.round(Math.max(0, Number(row.querySelector('.pm-min').value || 0)) * 100),
-    maxAmountCents: Math.round(Math.max(0, Number(row.querySelector('.pm-max').value || 0)) * 100),
-    feePercent: Math.max(0, Math.min(100, Number(row.querySelector('.pm-fee').value || 0))),
-    instructions: row.querySelector('.pm-instructions').value.trim(),
-    enabled: row.querySelector('.pm-enabled').checked,
-  })).filter(x => x.key && x.label);
-}
-function bindPaymentEditor() {
-  document.querySelectorAll('.payment-remove').forEach(btn => btn.onclick = () => btn.closest('.payment-method-row')?.remove());
-}
+// ===== Payments (v1.8): Google Play Billing is the only method — read-only status, no secrets shown =====
 async function loadPaymentSettings() {
-  try {
-    const data = await api('/admin/settings/payments');
-    const box = document.getElementById('paymentMethodsEditor');
-    box.innerHTML = (data.payments?.methods || []).map(paymentMethodRow).join('');
-    bindPaymentEditor();
-  } catch(e) { toast(e.message, 'err'); }
-}
-document.getElementById('paymentMethodAdd')?.addEventListener('click', () => {
   const box = document.getElementById('paymentMethodsEditor');
-  const n = box.querySelectorAll('.payment-method-row').length + 1;
-  box.insertAdjacentHTML('beforeend', paymentMethodRow({key:`method_${n}`,label:'طريقة دفع جديدة',icon:'💳',enabled:true,logoKey:''}, n-1));
-  bindPaymentEditor();
-});
-document.getElementById('paymentSettingsSave')?.addEventListener('click', async () => {
   try {
-    const methods = readPaymentMethodsEditor();
-    if (!methods.length) throw new Error('أضف طريقة دفع واحدة على الأقل.');
-    await api('/admin/settings/payments', {method:'PUT', body:{payments:{methods}}});
-    toast('تم حفظ طرق الدفع','success');
-  } catch(e) { toast(e.message,'err'); }
-});
+    const data = await api('/admin/payments/methods');
+    const gp = (data.providers && data.providers.google_play) || {};
+    const rtdn = gp.rtdn || {};
+    box.innerHTML = `<div class="warn-list">
+      <div class="warn-item ${gp.configured ? 'info' : 'error'}">التحقق من المشتريات: ${gp.configured ? 'مهيّأ ✅' : 'غير مهيّأ — أضف GOOGLE_PLAY_SERVICE_ACCOUNT_JSON في Render'} — الحزمة <b dir="ltr">${esc(gp.packageName || '')}</b></div>
+      <div class="warn-item ${rtdn.configured ? 'info' : 'warn'}">الإشعارات الفورية RTDN: ${rtdn.configured ? `مهيّأة (${esc(rtdn.mode)})` : 'غير مهيّأة — التجديد والإلغاء والاسترداد لن تصل تلقائياً'}<br><small dir="ltr">${esc(rtdn.endpoint || '')}</small></div>
+    </div>
+    <p class="muted" style="margin-top:10px">المنتجات: معرّف كل باقة نقاط (slug) = معرّف منتج داخل التطبيق في Play Console، ومعرّف كل خطة VIP = معرّف اشتراك، ولكل عرض «معرّف منتج Google Play» خاص به.</p>
+    <p class="muted">الطرق المُزالة: ${(data.removed || []).map((k) => `<code>${esc(k)}</code>`).join(' ')}</p>`;
+  } catch (e) { box.innerHTML = `<div class="result-box bad">${esc(e.message)}</div>`; }
+}
 async function showPaymentReceipt(item, type='purchase') {
   try {
     const endpoint = type === 'vip'
@@ -1390,6 +1333,7 @@ function editOffer(id) {
   document.getElementById('offerNewPrice').value = o.newPrice || 0;
   document.getElementById('offerDiscount').value = o.discountPct ?? '';
   document.getElementById('offerPackageId').value = o.packageId || '';
+  document.getElementById('offerPlayProductId').value = o.playProductId || '';
   document.getElementById('offerSort').value = o.sortOrder || 0;
   document.getElementById('offerGender').value = o.targetGender || 'ALL';
   document.getElementById('offerAudience').value = o.audience || 'ALL';
@@ -1416,6 +1360,7 @@ async function saveOffer() {
     newPriceCents: Math.round((parseFloat(document.getElementById('offerNewPrice').value) || 0) * 100),
     discountPct: document.getElementById('offerDiscount').value ? parseInt(document.getElementById('offerDiscount').value, 10) : null,
     packageId: document.getElementById('offerPackageId').value || null,
+    playProductId: document.getElementById('offerPlayProductId').value.trim() || null,
     sortOrder: parseInt(document.getElementById('offerSort').value, 10) || 0,
     targetGender: document.getElementById('offerGender').value,
     targetCountry: document.getElementById('offerCountry').value.trim() || 'WORLDWIDE',
@@ -1448,7 +1393,7 @@ async function deleteOffer(id) {
 document.getElementById('offerSave')?.addEventListener('click', saveOffer);
 document.getElementById('offerNew')?.addEventListener('click', () => {
   document.getElementById('offerId').value = '';
-  ['offerTitle','offerDesc','offerOldPrice','offerNewPrice','offerDiscount','offerStart','offerEnd'].forEach(i => document.getElementById(i).value = '');
+  ['offerTitle','offerDesc','offerOldPrice','offerNewPrice','offerDiscount','offerPlayProductId','offerStart','offerEnd'].forEach(i => document.getElementById(i).value = '');
 });
 document.getElementById('offersRefresh')?.addEventListener('click', loadOffers);
 
@@ -1604,7 +1549,7 @@ async function loadHealth() {
     set('hEnv', `البيئة: ${h.server.environment}`);
 
     const svc = [
-      ['firebase', 'Firebase (الإشعارات)'], ['email', 'البريد الإلكتروني'], ['paypal', 'PayPal'],
+      ['firebase', 'Firebase (الإشعارات)'], ['email', 'البريد الإلكتروني'], ['googlePlay', 'Google Play Billing'],
       ['googlePlay', 'Google Play Billing'], ['googleLogin', 'تسجيل Google'],
     ];
     document.getElementById('healthServices').innerHTML = svc.map(([k, label]) =>

@@ -24,6 +24,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     with SingleTickerProviderStateMixin {
   final email = TextEditingController();
   final password = TextEditingController();
+  /// v1.8: an invite code for a NEW account created with Google (ignored for an existing account)
+  final inviteCode = TextEditingController();
+  bool showInvite = false;
   final emailFocus = FocusNode();
   final passwordFocus = FocusNode();
 
@@ -108,6 +111,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         name: account.displayName ?? account.email.split('@').first,
         googleId: account.id,
         idToken: idToken,
+        referralCode: inviteCode.text.trim().isEmpty ? null : inviteCode.text.trim().toUpperCase(),
       );
       if (!mounted) return;
       await SoundService.instance.playTap();
@@ -138,6 +142,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   void dispose() {
     email.dispose();
     password.dispose();
+    inviteCode.dispose();
     emailFocus.dispose();
     passwordFocus.dispose();
     _intro.dispose();
@@ -420,6 +425,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                   icon: const Icon(Icons.g_mobiledata_rounded, size: 29, color: AppColors.blue),
                   label: const Text('متابعة باستخدام Google'),
                 ),
+                if (!showInvite)
+                  TextButton(key: const Key('googleInviteToggle'), onPressed: busy ? null : () => setState(() => showInvite = true), child: const Text('حساب جديد؟ لديّ كود دعوة'))
+                else ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('googleInviteCode'),
+                    controller: inviteCode,
+                    textCapitalization: TextCapitalization.characters,
+                    maxLength: 32,
+                    decoration: InputDecoration(labelText: tr('كود الدعوة (اختياري)'), helperText: tr('يُحتسب عند إنشاء حساب جديد بحساب Google فقط.'), prefixIcon: const Icon(Icons.card_giftcard_rounded), counterText: ''),
+                  ),
+                ],
               ],
             ],
           ),

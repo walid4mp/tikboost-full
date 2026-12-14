@@ -155,3 +155,22 @@ Future<WheelResultAction> showWheelResultDialog(BuildContext context, Map<String
   );
   return out ?? WheelResultAction.close;
 }
+
+
+/// v1.8: the fair-draw rules published for a wheel (written by the TIKBOZ team, the same for everyone). The odds
+/// themselves are never shown in the app: the server keeps them and draws with a secure random generator.
+class WheelTermsCard extends StatelessWidget {
+  final String terms;
+  const WheelTermsCard({super.key, required this.terms});
+
+  @override
+  Widget build(BuildContext context) => Card(
+    key: const Key('wheelTerms'),
+    child: ExpansionTile(
+      leading: const Icon(Icons.gavel_rounded),
+      title: const Text('قواعد السحب العادل', style: TextStyle(fontWeight: FontWeight.w900)),
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      children: [Text(terms, style: const TextStyle(height: 1.5, fontSize: 13))],
+    ),
+  );
+}

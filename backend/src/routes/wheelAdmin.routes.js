@@ -20,6 +20,7 @@ r.put('/:wheel(main|lucky|referral)/prizes/:id', v17.prizeUpdate);
 r.post('/:wheel(main|lucky|referral)/prizes/:id/toggle', v17.prizeToggle);
 r.delete('/:wheel(main|lucky|referral)/prizes/:id', v17.prizeDelete);
 r.put('/:wheel(main|lucky|referral)/odds', v17.oddsSave);
+r.get('/:wheel(main|lucky|referral)/spins/:id/audit', v17.spinAudit); // v1.8 draw verification
 
 r.get('/main/config', c.mainGetConfig);
 r.put('/main/config', c.mainPutConfig);
