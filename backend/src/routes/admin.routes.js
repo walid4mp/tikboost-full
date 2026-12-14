@@ -88,6 +88,9 @@ r.get('/points/batches', P('points_bulk'), v16.pointsBatches);
 r.get('/points/batches/:id', P('points_bulk'), v16.pointsBatch);
 r.post('/points/batches/:id/resume', P('points_bulk'), v16.pointsBatchResume);
 r.get('/points/ledger', P(['points', 'audit']), v16.pointsLedger);
+r.get('/points/ledger/export', P(['points', 'audit']), v16.pointsLedgerExport);
+r.get('/points/settings', P(['points', 'rewards']), v16.getPointsSettings);
+r.put('/points/settings', P('rewards'), v16.putPointsSettings);
 r.get('/points/task-bonus', P('rewards'), v16.getTaskBonus);
 r.put('/points/task-bonus', P('rewards'), v16.putTaskBonus);
 

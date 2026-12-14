@@ -257,7 +257,7 @@ async function cancel({ userId, reason, actor }) {
 }
 
 /** Subscribers list for the admin panel. filter: active | expiring | expired | suspended | all */
-async function listSubscribers({ filter = 'active', q = '', days = 7, page = 1, limit = 50 } = {}) {
+async function listSubscribers({ filter = 'active', q = '', days = 7, page = 1, limit = 50, source = '' } = {}) {
   const now = new Date();
   const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
   const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
@@ -269,6 +269,14 @@ async function listSubscribers({ filter = 'active', q = '', days = 7, page = 1, 
     const rows = await prisma.vipSubscription.findMany({ where: { status: 'SUSPENDED' }, select: { userId: true }, take: 1000 });
     where.id = { in: [...new Set(rows.map((r) => r.userId))] };
   } else where.OR = [{ vipProUntil: { not: null } }];
+  // v1.8: by source of the current VIP — PLAY (paid on Google Play) | REWARD (wheels) | ADMIN | a single source
+  const src = String(source || '').toUpperCase();
+  if (src) {
+    const sources = src === 'REWARD' ? ['LUCKY_WHEEL', 'REFERRAL_WHEEL'] : [src];
+    const rows = await prisma.vipSubscription.findMany({ where: { status: 'ACTIVE', expiresAt: { gt: now }, OR: [{ source: { in: sources } }, ...(sources.includes('PLAY') ? [{ method: 'google_play' }] : [])] }, select: { userId: true }, take: 5000 });
+    const ids = [...new Set(rows.map((r) => r.userId))];
+    where.id = where.id && where.id.in ? { in: where.id.in.filter((x) => ids.includes(x)) } : { in: ids };
+  }
   const term = String(q || '').trim();
   if (term) {
     const or = [{ email: { contains: term, mode: 'insensitive' } }, { name: { contains: term, mode: 'insensitive' } }, { id: term }];
@@ -278,9 +286,23 @@ async function listSubscribers({ filter = 'active', q = '', days = 7, page = 1, 
     prisma.user.findMany({ where, orderBy: { vipProUntil: filter === 'expired' ? 'desc' : 'asc' }, take, skip, select: { id: true, name: true, email: true, vipProUntil: true, vipPlanKey: true, status: true, points: true } }),
     prisma.user.count({ where }),
   ]);
+  const subRows = items.length ? await prisma.vipSubscription.findMany({ where: { userId: { in: items.map((u) => u.id) } }, orderBy: { createdAt: 'desc' }, select: { userId: true, status: true, source: true, method: true, kind: true, startsAt: true, expiresAt: true, autoRenewing: true, storeState: true, productId: true } }) : [];
+  const byUser = new Map();
+  for (const r of subRows) { if (!byUser.has(r.userId)) byUser.set(r.userId, []); byUser.get(r.userId).push(r); }
+  const srcOf = (r) => (r.source || (r.method === 'google_play' ? 'PLAY' : r.kind && r.kind.startsWith('WHEEL') ? 'LUCKY_WHEEL' : r.kind === 'PAID' ? 'LEGACY_MANUAL' : 'ADMIN'));
   return {
     total, page: Math.max(Number(page) || 1, 1), limit: take,
-    items: items.map((u) => ({ ...u, points: String(u.points), active: isActive(u, now), daysLeft: isActive(u, now) ? Math.ceil((new Date(u.vipProUntil) - now) / DAY) : 0 })),
+    items: items.map((u) => {
+      const rows = byUser.get(u.id) || [];
+      const covering = rows.find((r) => r.status === 'ACTIVE' && r.expiresAt > now && (!r.startsAt || r.startsAt <= now));
+      const play = rows.find((r) => srcOf(r) === 'PLAY');
+      return {
+        ...u, points: String(u.points), active: isActive(u, now), daysLeft: isActive(u, now) ? Math.ceil((new Date(u.vipProUntil) - now) / DAY) : 0,
+        source: isActive(u, now) ? (covering ? srcOf(covering) : 'LEGACY') : (rows[0] ? srcOf(rows[0]) : null),
+        sources: [...new Set(rows.filter((r) => r.status === 'ACTIVE').map(srcOf))],
+        googlePlay: play ? { state: play.storeState, autoRenewing: play.autoRenewing, productId: play.productId, expiresAt: play.expiresAt } : null,
+      };
+    }),
   };
 }
 

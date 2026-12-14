@@ -328,6 +328,9 @@ const DEFAULT_SETTINGS = {
   },
   updates: V16.DEFAULT_UPDATES,
   taskBonus: V16.DEFAULT_TASK_BONUS,
+  // v1.8 admin points policy: limits of ONE manual admin operation (grant / deduct / set), an optional cap on a
+  // balance reached by an admin grant (0 = no cap) and the default validity of temporary points (0 = permanent).
+  pointsPolicy: { minAdjust: 1, maxAdjust: 100000000, maxBalance: 0, defaultExpiryDays: 0 },
   referralProgram: V16.DEFAULT_REFERRAL_PROGRAM,
   features: {
     enableGoogleLogin: env.ENABLE_GOOGLE_LOGIN,
@@ -591,6 +594,11 @@ function normalizeSettings(input) {
     ? [...new Set(merged.ads.excludedUserIds.map((id) => String(id).trim()).filter(Boolean))].slice(0, 5000)
     : [];
 
+  merged.pointsPolicy = merged.pointsPolicy || {};
+  merged.pointsPolicy.maxAdjust = clampInt(merged.pointsPolicy.maxAdjust, 1, 100000000, 100000000);
+  merged.pointsPolicy.minAdjust = clampInt(merged.pointsPolicy.minAdjust, 1, merged.pointsPolicy.maxAdjust, 1);
+  merged.pointsPolicy.maxBalance = clampInt(merged.pointsPolicy.maxBalance, 0, 1000000000000, 0);
+  merged.pointsPolicy.defaultExpiryDays = clampInt(merged.pointsPolicy.defaultExpiryDays, 0, 3650, 0);
   merged.rewards.signupBonusPoints = clampInt(merged.rewards.signupBonusPoints, 0, 1000000, DEFAULT_SETTINGS.rewards.signupBonusPoints);
   merged.rewards.referralBonusPoints = clampInt(merged.rewards.referralBonusPoints, 0, 1000000, DEFAULT_SETTINGS.rewards.referralBonusPoints);
   merged.rewards.referralNewUserBonusPoints = clampInt(merged.rewards.referralNewUserBonusPoints, 0, 1000000, DEFAULT_SETTINGS.rewards.referralNewUserBonusPoints);
