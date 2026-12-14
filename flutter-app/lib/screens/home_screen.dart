@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../config/app_theme.dart';
-import 'shop_screen.dart';
 import '../services/admob_service.dart';
 import '../providers/auth_provider.dart';
 import '../services/api_client.dart';
@@ -61,7 +60,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         dailyTasks = Map<String, dynamic>.from(rewardsData['dailyTasks'] ?? const {'items': []});
         achievements = List<dynamic>.from(rewardsData['achievements'] ?? const []);
         weekly = List<dynamic>.from(rewardsData['weekly'] ?? const []);
-        offers = offersData;
+        offers = offersData.where((o) => o is Map && '${o['playProductId'] ?? ''}'.trim().isNotEmpty).toList(); // buyable on Google Play only
         campaigns = campaignsData.take(5).toList();
       });
       if (offersData.isNotEmpty) {
@@ -346,21 +345,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () async { await SoundService.instance.playTap(); context.push('/wheel'); }, icon: const Icon(Icons.casino_rounded, color: AppColors.red), label: Text('عجلة TIKBOZ • ${wheel['dailyRemaining'] ?? 0} لفة متبقية'))),
             const SizedBox(height: 10),
             SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () async { await SoundService.instance.playTap(); context.push('/missions'); }, icon: const Icon(Icons.emoji_events_rounded, color: Colors.amber), label: const Text('المستويات والمهام'))),
+            // v1.8: offers are bought with Google Play in the shop (the only payment method)
             if (offers.isNotEmpty) ...[const SizedBox(height: 18), _PersonalOfferCard(offer: Map<String, dynamic>.from(offers.first as Map), onBuy: () async {
               await SoundService.instance.playTap();
-              final offer = Map<String, dynamic>.from(offers.first as Map);
-              try {
-                final result = await showOfferPaymentSheet(
-                  context: context,
-                  offerId: '${offer['id']}',
-                  itemName: '${offer['title'] ?? 'عرض خاص'}',
-                  priceCents: (offer['newPriceCents'] as num?)?.toInt() ?? 0,
-                  currency: '${offer['currency'] ?? 'USD'}',
-                );
-                if (mounted && result != null) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: AppColors.success, content: Text(result['instructions'] ?? 'تم إرسال طلب العرض للمراجعة')));
-                }
-              } catch (e) { _showError(e); }
+              if (mounted) context.push('/shop');
             })],
             const SizedBox(height: 20),
             _SectionTitle(title: 'مهام اليوم', action: 'عرض الكل', onTap: () => context.go('/earn')),

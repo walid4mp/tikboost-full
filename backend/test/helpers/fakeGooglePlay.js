@@ -50,12 +50,12 @@ function fakeGooglePlay() {
   return {
     api,
     /** A completed one-time purchase of `productId` made by `userId` (obfuscatedAccountId set like the app does). */
-    buyProduct(productId, userId, { token = `ptok-${Math.random().toString(36).slice(2)}${Date.now()}`, state = 0, test = true, bindAccount = true } = {}) {
+    buyProduct(productId, userId, { token = `ptok-${Math.random().toString(36).slice(2)}${Date.now()}`, state = 0, test = true, bindAccount = true, accountId } = {}) {
       order += 1;
       products.set(token, {
         kind: 'androidpublisher#productPurchase', productId, purchaseState: state, consumptionState: 0, acknowledgementState: 0,
         orderId: `GPA.0000-0000-0000-${String(order).padStart(5, '0')}`, purchaseType: test ? 0 : undefined,
-        obfuscatedExternalAccountId: bindAccount && userId ? billingAccountId(userId) : undefined,
+        obfuscatedExternalAccountId: accountId !== undefined ? accountId : bindAccount && userId ? billingAccountId(userId) : undefined,
         purchaseTimeMillis: String(Date.now()),
       });
       return token;

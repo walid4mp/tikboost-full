@@ -270,7 +270,7 @@ describe('admin panel — Wheel Management v1.7 (real browser, real controllers)
     await lv.nth(3).locator('[data-act=remove-level]').click(); assert.equal(await lv.count(), 3);
     await lv.nth(2).locator('[data-f=spins]').fill('2');
     await page.uncheck(f + '[name=keepUnusedSpins]'); assert.equal(await page.isEnabled(f + '[name=unusedSpinsValidDays]'), true); await page.fill(f + '[name=unusedSpinsValidDays]', '3');
-    await page.uncheck(f + '[name=showOdds]');
+    assert.equal(await page.locator(f + '[name=showOdds]').count(), 0, 'odds switch removed: odds are admin-only');
     await page.click(f + '[data-act=save-config]');
     await page.waitForSelector('.wmodal .wmsg'); assert.match(await textOf(page, '.wmodal .wmsg'), /ستبدأ قواعد مشاركة جديدة/);
     let t = await toastAfter(page, () => page.click('.wmodal [data-v="true"]')); assert.equal(t.kind, 'success', t.text);

@@ -44,6 +44,8 @@ class _LuckyWheelScreenState extends ConsumerState<LuckyWheelScreen> {
   final GlobalKey<PrizeWheelState> _wheel = GlobalKey<PrizeWheelState>();
   late final ConfettiController _confetti = ConfettiController(duration: const Duration(seconds: 3));
   List<Map<String, dynamic>> prizes = const [];
+  /// v1.8: the published fair-draw rules (no odds are ever sent to the app)
+  String terms = '';
   Map<String, dynamic> rewards = const {};
   Map<String, dynamic> status = const {};
   bool loading = true;
@@ -72,6 +74,7 @@ class _LuckyWheelScreenState extends ConsumerState<LuckyWheelScreen> {
         prizes = _l(d['prizes']);
         rewards = _m(d['rewards']);
         status = _m(d['status']);
+        terms = '${d['terms'] ?? ''}'.trim();
         loadError = null;
       });
     } catch (e) {
@@ -335,6 +338,7 @@ class _LuckyWheelScreenState extends ConsumerState<LuckyWheelScreen> {
                           Expanded(child: Text('الخادم وحده يختار النتيجة ويسلّم الجائزة؛ العجلة تعرض ما قرّره فقط. جوائز VIP تفعّل اشتراكاً حقيقياً بمزاياه.', style: TextStyle(color: Colors.white70, height: 1.4))),
                         ]),
                       ),
+                      if (terms.isNotEmpty) ...[const SizedBox(height: 12), WheelTermsCard(terms: terms)],
                     ]),
                   );
                 }),

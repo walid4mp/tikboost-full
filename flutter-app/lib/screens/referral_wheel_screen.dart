@@ -18,7 +18,6 @@ import '../widgets/prize_wheel.dart';
 import '../widgets/wheel_result_dialog.dart';
 
 int _n(dynamic v) => int.tryParse('${v ?? ''}') ?? 0;
-double _d(dynamic v) => double.tryParse('${v ?? ''}') ?? 0;
 Map<String, dynamic> _m(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
 List<Map<String, dynamic>> _l(dynamic v) =>
     v is List ? v.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : <Map<String, dynamic>>[];
@@ -372,14 +371,14 @@ class _ReferralWheelScreenState extends ConsumerState<ReferralWheelScreen> {
           const SizedBox(height: 16),
           // ---- how participations are earned (admin rules)
           _LevelsCard(part: part),
-          // ---- prizes (+ chances when the admin shows them; computed by the server)
+          // ---- prizes (v1.8: never any odds on the user side — they stay on the server and in the admin panel)
           if (prizes.isNotEmpty) ...[
             const SizedBox(height: 12),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Text(cfg['showOdds'] == false ? 'الجوائز الممكنة' : 'الجوائز ونسبة الفوز', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+                  const Text('الجوائز الممكنة', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
                   const SizedBox(height: 6),
                   for (final p in prizes)
                     Padding(
@@ -388,12 +387,16 @@ class _ReferralWheelScreenState extends ConsumerState<ReferralWheelScreen> {
                         Text(prizeIcon(p), style: const TextStyle(fontSize: 20)),
                         const SizedBox(width: 10),
                         Expanded(child: Text('${p['label'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
-                        if (p['chancePct'] != null) Text('${_pct(_d(p['chancePct']))}%', textDirection: TextDirection.ltr, style: const TextStyle(fontWeight: FontWeight.w800)),
                       ]),
                     ),
                 ]),
               ),
             ),
+          ],
+          // ---- the published fair-draw rules (written by the team)
+          if ('${cfg['terms'] ?? ''}'.trim().isNotEmpty) ...[
+            const SizedBox(height: 12),
+            WheelTermsCard(terms: '${cfg['terms']}'),
           ],
           // ---- my prizes from this wheel
           if (wins.isNotEmpty) ...[
@@ -474,11 +477,6 @@ String _rankPrizeText(Map<String, dynamic> p) {
   final label = '${p['label'] ?? ''}'.trim();
   final who = label.isEmpty ? '#${_n(p['rank'])}' : label;
   return '$who • ${_n(p['points'])} نقطة';
-}
-
-String _pct(double v) {
-  final s = v.toStringAsFixed(2);
-  return s.replaceFirst(RegExp(r'\.?0+$'), '');
 }
 
 class _Stat extends StatelessWidget {

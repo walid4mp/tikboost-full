@@ -170,7 +170,9 @@ async function offerProduct(offer) {
 }
 
 function checkAccount(userId, obfuscated) {
-  if (obfuscated && obfuscated !== billingAccountId(userId)) {
+  // Only a TIKBOZ billing id (64 hex) is binding. v1.5–v1.7 app builds passed the package id / plan key here; those
+  // purchases stay valid (the token itself is still single-use and bound to the first account that claims it).
+  if (obfuscated && /^[0-9a-f]{64}$/.test(obfuscated) && obfuscated !== billingAccountId(userId)) {
     throw new AppError('عملية الشراء هذه تخص حساب TIKBOZ آخر.', 409, 'PURCHASE_ACCOUNT_MISMATCH');
   }
 }

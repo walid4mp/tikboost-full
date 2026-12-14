@@ -132,6 +132,12 @@ test('B2. a purchase made for another TIKBOZ account, or already credited to ano
   assert.equal((await api('/api/billing/google-play/verify', { method: 'POST', token: tOwner, headers: APP, body: { productId: pkg.slug, purchaseToken: t2 } })).status, 201);
   const reuse = await api('/api/billing/google-play/verify', { method: 'POST', token: tThief, headers: APP, body: { productId: pkg.slug, purchaseToken: t2 } });
   assert.equal(reuse.status, 409); assert.equal(reuse.body.code, 'PURCHASE_ALREADY_CLAIMED');
+  // a v1.7 build passed the package id as applicationUserName: not a TIKBOZ billing id, so it binds nothing — the
+  // purchase is credited to the first account that verifies it and stays single-use
+  const t3 = play.buyProduct(pkg.slug, null, { accountId: pkg.id });
+  assert.equal((await api('/api/packages/google-play/verify', { method: 'POST', token: tOwner, headers: APP, body: { packageId: pkg.id, productId: pkg.slug, purchaseToken: t3 } })).status, 201);
+  assert.equal((await api('/api/billing/google-play/verify', { method: 'POST', token: tThief, headers: APP, body: { productId: pkg.slug, purchaseToken: t3 } })).body.code, 'PURCHASE_ALREADY_CLAIMED');
+  assert.equal(await points(thief.id), 0n);
   // a product id that is not one of our active packages
   const wrong = await api('/api/billing/google-play/verify', { method: 'POST', token: tOwner, headers: APP, body: { productId: 'not_ours', purchaseToken: play.buyProduct('not_ours', owner.id) } });
   assert.equal(wrong.status, 400); assert.equal(wrong.body.code, 'PRODUCT_MISMATCH');

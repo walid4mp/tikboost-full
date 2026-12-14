@@ -493,7 +493,8 @@
       preview();
     };
     const form = h('form', { class: 'wform', id: 'refCfg', novalidate: true },
-      h('div', { class: 'wchecks' }, chk('enabled', c.enabled, 'عجلة الإحالات مفعّلة'), chk('showOdds', c.showOdds !== false, 'إظهار نسبة الفوز لكل جائزة للمستخدمين')),
+      h('div', { class: 'wchecks' }, chk('enabled', c.enabled, 'عجلة الإحالات مفعّلة')),
+      hint('🔒 نسب الفوز سرّية: تُستخدم داخل الخادم فقط ولا تظهر للمستخدمين أبداً. المستخدم يرى الجوائز وشروط السحب العادلة دون أي نسب.'),
       h('div', { class: 'grid-3 wgr' },
         fld('العنوان', inp('title', 'text', c.title, { maxlength: '80' })),
         fld('أقصى لفات لكل مستخدم في الجولة (0 = بلا حد)', inp('maxSpinsPerUserPerRound', 'number', c.maxSpinsPerUserPerRound, { min: '0', step: '1' }), 'للجولات المجدولة فقط (يومية، أسبوعية…)'),
@@ -560,7 +561,7 @@
         const changed = sorted(L) !== sorted(part.levels || []) || participation.repeat !== (part.repeat !== false) || (countFrom || null) !== (part.countFrom || null);
         if (changed && !(await confirmBox('تغيير قواعد المشاركة', 'ستبدأ قواعد مشاركة جديدة من الآن. ما تحوّل سابقاً من الإحالات إلى مشاركات يبقى محسوباً ولا يتكرر، والمشاركات الحالية لا تُحذف، والإحالات المتبقية تُحتسب بالقواعد الجديدة. متابعة؟', 'حفظ القواعد'))) return;
         const next = Object.assign({}, c, {
-          enabled: q(form, 'enabled').checked, showOdds: q(form, 'showOdds').checked, title: q(form, 'title').value.trim(), description: q(form, 'description').value.trim(), maxSpinsPerUserPerRound: numOf(form, 'maxSpinsPerUserPerRound'),
+          enabled: q(form, 'enabled').checked, showOdds: false, title: q(form, 'title').value.trim(), description: q(form, 'description').value.trim(), maxSpinsPerUserPerRound: numOf(form, 'maxSpinsPerUserPerRound'),
           startsAt: fromLocalInput(q(form, 'startsAt').value), endsAt: fromLocalInput(q(form, 'endsAt').value), participation,
           eligibility: { minCompletedTasks: numOf(form, 'minCompletedTasks'), minAccountAgeHours: numOf(form, 'minAccountAgeHours'), blockSameIp: q(form, 'blockSameIp').checked, blockSameDevice: q(form, 'blockSameDevice').checked },
           schedule: { type: type.value, intervalDays: numOf(form, 'intervalDays'), weekday: numOf(form, 'weekday'), timeOfDay: q(form, 'timeOfDay').value.trim() || '20:00', timezone: q(form, 'timezone').value.trim() || 'UTC', windowMinutes: numOf(form, 'windowMinutes'), anchorAt: fromLocalInput(q(form, 'anchorAt').value), customTimes: custom.slice(), label: q(form, 'schLabel').value.trim() },
@@ -627,8 +628,25 @@
 
   function rewardActionButtons(r, after) {
     const acts = rewardActions(r);
-    if (!acts.length) return '';
-    return h('div', { class: 'wact' }, acts.map(a => h('button', { type: 'button', class: 'act ' + (a === 'MARK_DELIVERED' ? 'success' : a === 'REPLACE' ? 'warn' : 'danger'), 'data-act': a, 'data-id': r.id, on: { click: () => rewardActionDialog(r, a, after) } }, ACT_L[a])));
+    const auditBtn = r.spinId && (r.wheel === 'LUCKY' || r.wheel === 'REFERRAL')
+      ? h('button', { type: 'button', class: 'act', 'data-act': 'audit', 'data-id': r.id, title: 'إعادة حساب السحب من السجل المحفوظ', on: { click: () => showDrawAudit(r) } }, '🔍 تحقق من السحب') : null;
+    if (!acts.length && !auditBtn) return '';
+    return h('div', { class: 'wact' }, acts.map(a => h('button', { type: 'button', class: 'act ' + (a === 'MARK_DELIVERED' ? 'success' : a === 'REPLACE' ? 'warn' : 'danger'), 'data-act': a, 'data-id': r.id, on: { click: () => rewardActionDialog(r, a, after) } }, ACT_L[a])), auditBtn);
+  }
+  /* v1.8: replays the stored CSPRNG draw (prize ids + weights at spin time) on the server and says whether the
+     recorded prize is exactly what the odds produced. Admin-only — users never see weights or odds. */
+  async function showDrawAudit(r) {
+    try {
+      const a = await api('/admin/wheels/' + (r.wheel === 'REFERRAL' ? 'referral' : 'lucky') + '/spins/' + encodeURIComponent(r.spinId) + '/audit');
+      const att = (a.audit && a.audit.attempts) || [];
+      const rows = att.map((x, i) => [String(i + 1), fmt(x.roll), fmt(x.total), h('code', { dir: 'ltr', class: 'wcode', text: String(x.picked || '').slice(0, 8) }), x.rejected ? 'تخطٍّ: ' + x.rejected : '✓']);
+      await modal('🔍 التحقق من السحب — ' + (a.prizeLabel || r.label),
+        h('div', { class: 'wmsg', 'data-audit': a.verified ? 'ok' : 'bad' },
+          a.verified ? badge('✅ النتيجة مطابقة للسحب العشوائي المسجّل', 'green') : badge('⚠️ ' + (a.reason === 'NO_AUDIT' ? 'لفة قديمة بلا سجل سحب (قبل v1.8)' : 'غير مطابق: ' + (a.reason || '')), a.reason === 'NO_AUDIT' ? 'gray' : 'red'),
+          hint('الخوارزمية: ' + ((a.audit && a.audit.algorithm) || '—') + ' · وقت اللفة ' + fmtDT(a.createdAt)),
+          att.length ? table(['المحاولة', 'الرقم العشوائي', 'مجموع الأوزان', 'الجائزة', 'النتيجة'], rows, '', 'waudit-table') : null),
+        [{ label: 'إغلاق', value: true, cls: 'primary' }]);
+    } catch (e) { fail(e); }
   }
   async function rewardActionDialog(r, action, after) {
     const reason = inp('reason', 'text', '', { maxlength: '300', placeholder: 'اكتب السبب (يُسجَّل في سجل التدقيق)' });
