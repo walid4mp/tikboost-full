@@ -163,7 +163,7 @@ test('VIP policies: convert to points when chosen; upgrade moves to the next pla
   assert.equal(fresh(u.id).vipPlanKey, 'vip_pro', 'vip_monthly -> vip_pro');
 });
 
-test('test 9: a VIP discount win is a coupon that lowers the VIP price once and comes back if the request is rejected', async () => {
+test('test 9: a VIP discount win is a coupon shown with its discounted price; it is used only by a verified Google Play subscription', async () => {
   await enableLucky({ dailySpinsLimit: 5 });
   await onlyLucky({ label: 'خصم 20%', type: 'VIP_DISCOUNT', discountPct: 20, rewardValidDays: 30, isOffer: true });
   const u = await user();
@@ -173,27 +173,21 @@ test('test 9: a VIP discount win is a coupon that lowers the VIP price once and 
   assert.equal(st.body.discounts.length, 1);
   const plan = st.body.discounts[0].plans.find((p) => p.key === 'vip_monthly');
   assert.equal(plan.discountedPriceCents, Math.round(plan.priceCents * 0.8));
-  const req1 = await call(vipCtrl.subscribe, { user: fresh(u.id), body: { planKey: 'vip_monthly', method: 'baridimob', transactionId: 'TX-DISC-1', discountRewardId: s.reward.id }, headers: { 'X-TIKBOZ-Channel': 'direct' } });
-  assert.equal(req1.status, 201, JSON.stringify(req1.body));
-  assert.equal(req1.body.subscription.priceCents, plan.discountedPriceCents);
-  assert.equal(rows('wheelReward')[0].status, 'RESERVED');
-  const twice = await call(vipCtrl.subscribe, { user: fresh(u.id), body: { planKey: 'vip_monthly', method: 'baridimob', transactionId: 'TX-DISC-2', discountRewardId: s.reward.id }, headers: { 'X-TIKBOZ-Channel': 'direct' } });
-  assert.equal(twice.status, 409, 'a coupon cannot be reserved twice');
-  const ad = await admin();
-  await call(vipCtrl.actionAdmin, { user: ad, params: { id: req1.body.subscription.id }, body: { decision: 'REJECTED' } });
-  assert.equal(rows('wheelReward')[0].status, 'ACTIVE', 'rejected request gives the coupon back');
-  const req2 = await call(vipCtrl.subscribe, { user: fresh(u.id), body: { planKey: 'vip_monthly', method: 'baridimob', transactionId: 'TX-DISC-3', discountRewardId: s.reward.id }, headers: { 'X-TIKBOZ-Channel': 'direct' } });
-  await call(vipCtrl.actionAdmin, { user: ad, params: { id: req2.body.subscription.id }, body: { decision: 'APPROVED' } });
-  assert.equal(rows('wheelReward')[0].status, 'USED');
+  assert.equal(plan.playProductId, null, 'no discounted Play product mapped yet -> the app shows it as not available');
+  assert.equal(rows('wheelReward')[0].status, 'ACTIVE', 'looking at the coupon does not use it');
+  // the coupon's Google Play purchase (+ USED once) is covered by W9 on PostgreSQL with the fake Play API
 });
 
-test('Play build: manual purchases are refused when the request comes from the Google Play build', async () => {
+test('v1.8: every manual purchase endpoint is gone (410), from any channel', async () => {
   const u = await user();
-  const pkg = await T.fake.pointPackage.create({ data: { name: 'P', slug: 'p-play', points: 100n, priceCents: 100 } });
-  const r = await call(packageCtrl.purchase, { user: u, body: { packageId: pkg.id, method: 'baridimob', transactionId: 'X1' }, headers: { 'X-TIKBOZ-Channel': 'play' } });
-  assert.equal(r.status, 403); assert.equal(r.body.code, 'PLAY_BILLING_REQUIRED');
-  const v = await call(vipCtrl.subscribe, { user: u, body: { planKey: 'vip_monthly', transactionId: 'X2' }, headers: { 'X-TIKBOZ-Channel': 'play' } });
-  assert.equal(v.status, 403); assert.equal(v.body.code, 'PLAY_BILLING_REQUIRED');
+  const billing = require('../src/controllers/billing.controller');
+  for (const channel of ['play', 'direct']) {
+    const r = await call(billing.removed, { user: u, body: { method: 'baridimob', transactionId: 'X1' }, headers: { 'X-TIKBOZ-Channel': channel } });
+    assert.equal(r.status, 410); assert.equal(r.body.code, 'PAYMENT_METHOD_REMOVED');
+  }
+  assert.equal(typeof packageCtrl.purchase, 'undefined');
+  assert.equal(typeof vipCtrl.subscribe, 'undefined');
+  assert.equal(rows('purchase').length, 0); assert.equal(rows('vipSubscription').length, 0);
 });
 
 test('an app before 1.7 must update before it can spin a wheel that has VIP prizes', async () => {

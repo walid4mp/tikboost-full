@@ -8,7 +8,6 @@
  */
 const crypto = require('crypto');
 const prisma = require('../config/db');
-const env = require('../config/env');
 const { AppError } = require('../utils/errors');
 const { adjustPoints } = require('./points.service');
 
@@ -111,60 +110,6 @@ async function finishEvent(id, status, { purchaseId = null, error = null } = {})
   return prisma.paymentEvent.update({ where: { id }, data: { status, purchaseId, error: error ? String(error).slice(0, 300) : null, processedAt: new Date() } });
 }
 
-/* ------------------------------------------------------------------ PayPal webhook */
-
-/**
- * PayPal signs every webhook; we ask PayPal to verify it (POST /v1/notifications/verify-webhook-signature)
- * with PAYPAL_WEBHOOK_ID. Without that id the webhook is refused (never trusted blindly).
- */
-async function verifyPaypalSignature(headers, event) {
-  const webhookId = env.PAYPAL_WEBHOOK_ID || process.env.PAYPAL_WEBHOOK_ID;
-  if (!webhookId || !env.PAYPAL_CLIENT_ID || !env.PAYPAL_CLIENT_SECRET) return { ok: false, reason: 'NOT_CONFIGURED' };
-  const h = (k) => headers[k] || headers[k.toLowerCase()] || '';
-  const auth = Buffer.from(`${env.PAYPAL_CLIENT_ID}:${env.PAYPAL_CLIENT_SECRET}`).toString('base64');
-  const tokenRes = await fetch(`${env.PAYPAL_BASE_URL}/v1/oauth2/token`, { method: 'POST', headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials', signal: AbortSignal.timeout(10000) });
-  const tokenJson = await tokenRes.json().catch(() => ({}));
-  if (!tokenRes.ok || !tokenJson.access_token) return { ok: false, reason: 'PAYPAL_AUTH_FAILED' };
-  const res = await fetch(`${env.PAYPAL_BASE_URL}/v1/notifications/verify-webhook-signature`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${tokenJson.access_token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      auth_algo: h('paypal-auth-algo'), cert_url: h('paypal-cert-url'), transmission_id: h('paypal-transmission-id'),
-      transmission_sig: h('paypal-transmission-sig'), transmission_time: h('paypal-transmission-time'), webhook_id: webhookId, webhook_event: event,
-    }),
-    signal: AbortSignal.timeout(10000),
-  });
-  const json = await res.json().catch(() => ({}));
-  return { ok: res.ok && json.verification_status === 'SUCCESS', reason: json.verification_status || `HTTP_${res.status}` };
-}
-
-/** Handles one verified PayPal event. Amount, currency and our purchase id (custom_id) must all match. */
-async function handlePaypalEvent(event) {
-  const type = String(event.event_type || '');
-  const resource = event.resource || {};
-  const purchaseId = resource.custom_id || (resource.supplementary_data && resource.supplementary_data.related_ids && resource.custom_id) || null;
-  if (!purchaseId) return { status: 'IGNORED', error: 'NO_CUSTOM_ID' };
-  const purchase = await prisma.purchase.findUnique({ where: { id: String(purchaseId) } });
-  if (!purchase || purchase.method !== 'paypal') return { status: 'IGNORED', purchaseId: null, error: 'PURCHASE_NOT_FOUND' };
-  if (type === 'PAYMENT.CAPTURE.COMPLETED') {
-    const amount = resource.amount || {};
-    if (amount.currency_code !== purchase.currency || amount.value !== (purchase.priceCents / 100).toFixed(2)) {
-      return { status: 'REJECTED', purchaseId: purchase.id, error: 'AMOUNT_MISMATCH' };
-    }
-    const r = await approve(purchase.id, { providerRef: `paypal:${resource.id}`, note: `PayPal webhook capture ${resource.id}` });
-    return { status: 'PROCESSED', purchaseId: purchase.id, credited: r.credited };
-  }
-  if (type === 'PAYMENT.CAPTURE.DENIED' || type === 'PAYMENT.CAPTURE.DECLINED') {
-    if (purchase.status === 'PENDING') await close(purchase.id, 'FAILED', { reason: type });
-    return { status: 'PROCESSED', purchaseId: purchase.id };
-  }
-  if (type === 'PAYMENT.CAPTURE.REFUNDED' || type === 'PAYMENT.CAPTURE.REVERSED') {
-    if (purchase.status === 'APPROVED') await refund(purchase.id, { reason: type, source: 'paypal' });
-    return { status: 'PROCESSED', purchaseId: purchase.id };
-  }
-  return { status: 'IGNORED', purchaseId: purchase.id, error: `UNHANDLED_${type}` };
-}
-
 async function listTransactions({ status, method, q, from, to, page = 1, limit = 50 } = {}) {
   const where = {};
   if (status) where.status = String(status).toUpperCase();
@@ -189,4 +134,4 @@ async function listTransactions({ status, method, q, from, to, page = 1, limit =
   };
 }
 
-module.exports = { FINAL, approve, close, refund, recordEvent, finishEvent, verifyPaypalSignature, handlePaypalEvent, listTransactions };
+module.exports = { FINAL, approve, close, refund, recordEvent, finishEvent, listTransactions };

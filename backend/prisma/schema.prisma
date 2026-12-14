@@ -97,6 +97,9 @@ model User {
   wheelRewards         WheelReward[]
   wheelSpinCredits     WheelSpinCredit[]
 
+  // ---- TIKBOZ v1.8: temporary points (lots that expire)
+  pointLots            PointLot[]
+
   @@index([email])
   @@index([referralCode])
   @@index([status])
@@ -479,6 +482,8 @@ model SpinLog {
   rewardId    String?
   source      String?    // DAILY | EXTRA | CREDIT (null = before v1.7)
   creditId    String?
+  // v1.8: draw audit (pool id+weight, CSPRNG roll, total) — lets the admin re-check every result against the odds
+  drawAudit   Json?
 
   @@index([userId, createdAt])
   @@index([prizeId])
@@ -571,6 +576,17 @@ model VipSubscription {
   suspendedAt   DateTime?
   remainingMs   BigInt?   // time left when suspended (restored on resume)
   cancelledAt   DateTime?
+  // v1.8: where the subscription comes from (paid on Google Play vs. granted as a reward) + Google Play state
+  source          String?   // PLAY | LUCKY_WHEEL | REFERRAL_WHEEL | ADMIN | LEGACY_MANUAL | LEGACY
+  productId       String?
+  orderId         String?
+  storeState      String?   // Google Play subscriptionState (SUBSCRIPTION_STATE_*)
+  autoRenewing    Boolean?
+  linkedTokenHash String?   // the previous purchase token (upgrade / re-subscribe)
+  lastSyncedAt    DateTime?
+  revokedAt       DateTime?
+
+  @@index([source, status])
 
   @@index([userId, status, expiresAt])
   @@index([status, expiresAt])
@@ -644,6 +660,8 @@ model Offer {
   sortOrder     Int       @default(0)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
+  // v1.8: offers are bought only with Google Play: the (discounted) one-time product of this offer
+  playProductId String?
 
   purchases     Purchase[]
 
@@ -745,6 +763,7 @@ model ReferralSpin {
   prizeType       String?
   rewardId        String?
   creditId        String?
+  drawAudit       Json?     // v1.8: draw audit (see SpinLog.drawAudit)
 
   @@index([userId, createdAt])
   @@index([roundKey])
@@ -909,4 +928,26 @@ model WheelSpinCredit {
 
   @@index([userId, wheel, createdAt])
   @@index([source, createdAt])
+}
+
+// ================= TIKBOZ v1.8: TEMPORARY POINTS =================
+/// Points granted with an expiry date. Spending uses the lots that expire first; at expiry only what is left of the
+/// lot (never more than the balance) is removed, through the ledger (kind POINTS_EXPIRED). Rows are never deleted.
+model PointLot {
+  id           String    @id @default(uuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount       BigInt
+  remaining    BigInt
+  expiresAt    DateTime
+  status       String    @default("ACTIVE") // ACTIVE | USED | EXPIRED
+  sourceLogId  String    @unique
+  expiredLogId String?
+  actorId      String?
+  reason       String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId, status, expiresAt])
+  @@index([status, expiresAt])
 }

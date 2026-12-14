@@ -474,14 +474,16 @@ async function claimDailyLogin(userId, client = prisma) {
   };
 }
 
-function chooseWeighted(items) {
+/** Server-side weighted pick for the daily chest (v1.8: CSPRNG, integer weights — same method as the wheels). */
+function chooseWeighted(items, randomInt = require('crypto').randomInt) {
   const enabled = items.filter((item) => item && item.enabled !== false);
   if (!enabled.length) return null;
-  const total = enabled.reduce((sum, item) => sum + Number(item.weight || 1), 0);
-  let ticket = Math.random() * total;
+  const w = (item) => Math.max(1, Math.floor(Number(item.weight || 1)));
+  const total = enabled.reduce((sum, item) => sum + w(item), 0);
+  let ticket = randomInt(0, total);
   for (const item of enabled) {
-    ticket -= Number(item.weight || 1);
-    if (ticket <= 0) return item;
+    if (ticket < w(item)) return item;
+    ticket -= w(item);
   }
   return enabled[enabled.length - 1];
 }

@@ -1,7 +1,8 @@
 const r = require('express').Router();
-const paypal = require('../controllers/paypal.controller');
+const billing = require('../controllers/billing.controller');
 
-// Provider notifications (no user session: authenticity = the provider's signature, verified server-side).
-r.post('/paypal/webhook', paypal.webhook);
+// v1.8: PayPal was removed (Google Play Billing only). Google Play notifications: /api/billing/google-play/rtdn
+r.post('/paypal/webhook', billing.removed);
+r.post('/google-play/rtdn', billing.rtdn);
 
 module.exports = r;

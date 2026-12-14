@@ -58,6 +58,18 @@ const WHEEL = [
   { label: 'لم تربح شيئًا', points: 0n, weight: 4, color: '#334155', sortOrder: 9 },
 ];
 
+// v1.8: the referral wheel had no default prize at all, so a fresh install showed "no prizes / stopped" instead of a
+// wheel. Weights are basis points (1/100 %), total 100 %. Points + VIP days, as the referral programme promises.
+const REFERRAL_WHEEL = [
+  { label: '500 نقطة', type: 'POINTS', points: 500n, weight: 3000, color: '#38bdf8', icon: '💎', sortOrder: 0 },
+  { label: '1,000 نقطة', type: 'POINTS', points: 1000n, weight: 2200, color: '#22c55e', icon: '💎', sortOrder: 1 },
+  { label: '2,500 نقطة', type: 'POINTS', points: 2500n, weight: 1400, color: '#a855f7', icon: '💎', sortOrder: 2 },
+  { label: '5,000 نقطة', type: 'POINTS', points: 5000n, weight: 700, color: '#f59e0b', icon: '💰', sortOrder: 3 },
+  { label: 'VIP يوم واحد', type: 'VIP_DAYS', points: 0n, vipDays: 1, existingVipPolicy: 'ADD_TO_END', weight: 1000, color: '#F5B300', icon: '👑', sortOrder: 4 },
+  { label: 'VIP 7 أيام', type: 'VIP_DAYS', points: 0n, vipDays: 7, existingVipPolicy: 'ADD_TO_END', weight: 300, color: '#eab308', icon: '👑', sortOrder: 5 },
+  { label: 'حظ أوفر', type: 'NOTHING', points: 0n, weight: 1400, color: '#334155', icon: '🍀', sortOrder: 6 },
+];
+
 function buildAvatarUrl(name) {
   return `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=ff3b5c&color=ffffff&bold=true`;
 }
@@ -199,6 +211,17 @@ async function ensureWheel() {
   await markSeeded(MARK);
 }
 
+/** Default referral-wheel prizes: created once on an empty table (never re-created after the admin deletes them). */
+async function ensureReferralWheel() {
+  const MARK = 'seed.referral_wheel.v1';
+  if (await wasSeeded(MARK)) return;
+  if ((await prisma.referralWheelPrize.count()) === 0) {
+    for (const prize of REFERRAL_WHEEL) await prisma.referralWheelPrize.create({ data: { ...prize, isActive: true, audience: 'ALL' } });
+    console.log(`✓ Referral wheel prizes created: ${REFERRAL_WHEEL.length}`);
+  }
+  await markSeeded(MARK);
+}
+
 async function seedCoreData() {
   console.log('▶ Seeding TIKBOZ core data...');
   await remediateDefaultAdminCredentials();
@@ -206,11 +229,12 @@ async function seedCoreData() {
   await ensureDevAdmins();
   await ensurePackages();
   await ensureWheel();
+  await ensureReferralWheel();
   console.log('✔ Seed finished successfully.');
 }
 
 module.exports = {
-  seedCoreData, ensureEnvAdmin, ensureDevAdmins, remediateDefaultAdminCredentials, ensureWheel, ensurePackages,
+  seedCoreData, ensureEnvAdmin, ensureDevAdmins, remediateDefaultAdminCredentials, ensureWheel, ensureReferralWheel, ensurePackages, REFERRAL_WHEEL,
   isStrongSecret, KNOWN_DEFAULT_PASSWORDS,
 };
 

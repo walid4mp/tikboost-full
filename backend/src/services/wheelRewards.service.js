@@ -62,12 +62,15 @@ async function loadPrizes(client, wheel) {
   return client[WHEELS[wheel].prizeModel].findMany({ where: { isActive: true, deletedAt: null }, orderBy: { sortOrder: 'asc' } });
 }
 
-/** What the app receives for one prize (never the admin-only fields such as the target user list). */
-function publicPrize(p, chancePct) {
+/**
+ * What the app receives for one prize. Never the admin-only fields (target user list) and, since v1.8, never the
+ * weight or the chance of winning: the odds live on the server and in the admin panel only.
+ */
+function publicPrize(p) {
   const type = E.prizeType(p);
   return {
     id: p.id, label: p.label, type, typeLabel: TYPE_AR[type], points: big(p.points), giftText: p.giftText || null,
-    color: p.color, chancePct: chancePct == null ? null : chancePct,
+    color: p.color,
     description: p.description || null, imageUrl: p.imageUrl || null, icon: p.icon || null,
     vipDays: p.vipDays == null ? null : p.vipDays, vipPlanKey: p.vipPlanKey || null, discountPct: p.discountPct == null ? null : p.discountPct,
     isOffer: !!p.isOffer, endsAt: iso(p.endsAt),
@@ -92,10 +95,9 @@ async function availableFor(client, wheel, userId, prizes, nowMs) {
   return { pool, isVip, ctxFor };
 }
 
-/** Segments the app draws (+ the chance of each one, computed from the same pool the server draws from). */
-function segmentsView(pool, showOdds) {
-  const pct = E.chancePcts(pool);
-  return pool.map((p, i) => publicPrize(p, showOdds ? pct[i] : null));
+/** Segments the app draws (exactly the pool the server draws from). No odds: they are never sent to users. */
+function segmentsView(pool) {
+  return pool.map((p) => publicPrize(p));
 }
 
 async function lockPrize(tx, wheel, id) {
@@ -110,22 +112,50 @@ async function lockPrize(tx, wheel, id) {
  */
 async function drawInTx(tx, wheel, pool, nowMs, userId, isVip, randomInt) {
   let candidates = pool.slice();
+  const attempts = [];
+  // v1.8 draw audit: the exact pool (id + weight), the CSPRNG roll and the total of every attempt are stored with the
+  // spin row (append-only), so the admin can re-check that each result follows the configured odds.
+  const withAudit = (row) => {
+    if (row) Object.defineProperty(row, '_draw', { value: { v: 1, algorithm: 'crypto.randomInt weighted', attempts, prizeId: row.id }, enumerable: false });
+    return row;
+  };
+  const rnd = randomInt || crypto.randomInt;
   for (let attempt = 0; attempt < 6 && candidates.length; attempt += 1) {
-    const chosen = E.pickWeighted(candidates, randomInt);
+    let roll = null;
+    const snapshot = candidates.map((p) => ({ id: p.id, w: E.positiveWeight(p) }));
+    const chosen = E.pickWeighted(candidates, (lo, hi) => { roll = rnd(lo, hi); return roll; });
+    attempts.push({ pool: snapshot, total: snapshot.reduce((t, x) => t + x.w, 0), roll, picked: chosen ? chosen.id : null });
     if (!chosen) return null;
     const limited = chosen.stockTotal != null || chosen.maxWinners != null || chosen.maxWinsPerUser != null;
-    if (!limited) return chosen;
+    if (!limited) return withAudit(chosen);
     await lockPrize(tx, wheel, chosen.id);
     const fresh = await tx[WHEELS[wheel].prizeModel].findUnique({ where: { id: chosen.id } });
     const userWins = await tx.wheelReward.count({ where: { userId, wheel, source: 'SPIN', prizeId: chosen.id } });
     const reason = E.prizeUnavailableReason(fresh, { nowMs, isVip, userId, userWins, userIsWinner: userWins > 0 });
-    if (reason) { candidates = candidates.filter((p) => p.id !== chosen.id); continue; }
+    if (reason) { attempts[attempts.length - 1].rejected = reason; candidates = candidates.filter((p) => p.id !== chosen.id); continue; }
     const data = { stockUsed: { increment: 1 } };
     if (userWins === 0) data.winnersCount = { increment: 1 };
     await tx[WHEELS[wheel].prizeModel].update({ where: { id: chosen.id }, data });
-    return fresh;
+    return withAudit(fresh);
   }
   return null;
+}
+
+/**
+ * Re-checks a stored draw audit: replays the stored roll on the stored pool. true = the recorded prize is exactly the
+ * one the odds and the roll give (used by the admin panel and the tests).
+ */
+function verifyDrawAudit(audit, prizeId) {
+  if (!audit || !Array.isArray(audit.attempts) || !audit.attempts.length) return { ok: false, reason: 'NO_AUDIT' };
+  for (const a of audit.attempts) {
+    const total = a.pool.reduce((t, x) => t + Math.max(0, Number(x.w) || 0), 0);
+    if (total !== a.total || !(a.roll >= 0 && a.roll < total)) return { ok: false, reason: 'BAD_ROLL' };
+    let r = a.roll; let picked = null;
+    for (const x of a.pool) { if (x.w <= 0) continue; if (r < x.w) { picked = x.id; break; } r -= x.w; }
+    if (picked !== a.picked) return { ok: false, reason: 'MISMATCH' };
+  }
+  const last = audit.attempts[audit.attempts.length - 1];
+  return last.picked === prizeId && !last.rejected ? { ok: true } : { ok: false, reason: 'WRONG_PRIZE' };
 }
 
 /* ------------------------------------------------------------------ participations (spin credits) */
@@ -174,14 +204,16 @@ function lowestPlanKey(settings) {
  *  VIP_UPGRADE: higher plan (prize plan or the next tier) for the remaining time + N days; not VIP -> that plan for
  *             N days; already on the highest plan -> N days added (or the fallback points when that is the policy).
  */
-async function deliverVipInTx(tx, { userId, prize, type, settings, now, actor, rewardId = null }) {
+async function deliverVipInTx(tx, { userId, prize, type, settings, now, actor, rewardId = null, wheel = null }) {
   const user = await tx.user.findUnique({ where: { id: userId } });
   const active = vip.isActive(user, now);
   const days = Math.max(1, Math.floor(Number(prize.vipDays) || 0));
   const policy = E.VIP_POLICIES.includes(prize.existingVipPolicy) ? prize.existingVipPolicy : 'ADD_TO_END';
   const fallback = BigInt(prize.fallbackPoints || 0);
   const note = `Wheel prize: ${prize.label}`;
-  const add = (kind, planKey) => vip.grantInTx(tx, { userId, days, planKey: planKey || null, kind, method: 'wheel', note, now, actor: null }, settings);
+  // v1.8: a VIP won on a wheel is a reward: its source says which wheel (never mixed with paid Google Play VIP)
+  const source = wheel === 'REFERRAL' ? 'REFERRAL_WHEEL' : 'LUCKY_WHEEL';
+  const add = (kind, planKey) => vip.grantInTx(tx, { userId, days, planKey: planKey || null, kind, method: 'wheel', source, note, now, actor: null }, settings);
   const target = () => {
     if (prize.vipPlanKey && vip.planByKey(settings, prize.vipPlanKey) && (!active || vip.isHigherPlan(settings, prize.vipPlanKey, user.vipPlanKey))) return prize.vipPlanKey;
     const next = vip.nextHigherPlan(settings, active ? (user.vipPlanKey || null) : null);
@@ -209,7 +241,8 @@ async function deliverVipInTx(tx, { userId, prize, type, settings, now, actor, r
     if (policy === 'EXTEND_CURRENT') {
       const cur = await tx.vipSubscription.findFirst({ where: { userId, status: 'ACTIVE' }, orderBy: { expiresAt: 'desc' } });
       const out = await add('WHEEL_EXTENSION', null);
-      if (cur) await tx.vipSubscription.update({ where: { id: cur.id }, data: { expiresAt: out.user.vipProUntil } });
+      // a Google Play period is fixed by Google (a renewal would overwrite it): the won days stay in their own row
+      if (cur && cur.source !== 'PLAY' && cur.method !== 'google_play') await tx.vipSubscription.update({ where: { id: cur.id }, data: { expiresAt: out.user.vipProUntil } });
       return { status: 'DELIVERED', policyApplied: 'EXTEND_CURRENT', subscription: out.subscription, user: out.user, points: 0n };
     }
     const out = await add('WHEEL', null);
@@ -259,7 +292,7 @@ async function deliverInTx(tx, { wheel, userId, prize, spinId = null, settings, 
     return row;
   }
   if (type === 'VIP_DAYS' || type === 'VIP_UPGRADE') {
-    const out = await deliverVipInTx(tx, { userId, prize, type, settings, now, actor, rewardId: id });
+    const out = await deliverVipInTx(tx, { userId, prize, type, settings, now, actor, rewardId: id, wheel });
     const row = await tx.wheelReward.create({
       data: {
         ...base, status: out.status, policyApplied: out.policyApplied, points: out.points || 0n,
@@ -377,6 +410,7 @@ async function sweepExpiredRewards(now = new Date()) {
 }
 
 module.exports = {
+  verifyDrawAudit,
   WHEELS, NEW_ONLY_TYPES, REWARD_STATUSES, TYPE_AR, wheelKey, clientFeatures, assertClientCanSpin,
   loadPrizes, publicPrize, availableFor, segmentsView, drawInTx, lockPrize,
   creditBalance, useCreditInTx, grantCreditsInTx, creditValid,

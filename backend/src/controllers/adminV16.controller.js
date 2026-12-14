@@ -295,26 +295,26 @@ const putVipSettings = asyncHandler(async (req, res) => {
 });
 
 /* ------------------------------------------------------------------ payments */
+/** v1.8: Google Play Billing is the only payment method — this shows its server configuration (no secrets). */
 const getPaymentMethods = asyncHandler(async (_req, res) => {
   const s = await getSettings();
   const env = require('../config/env');
+  const gp = require('../services/googlePlay.service');
   res.json({
     success: true,
     payments: s.payments,
     providers: {
-      google_play: { configured: Boolean(process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON), packageName: env.GOOGLE_PLAY_PACKAGE_NAME },
-      paypal: { configured: Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET), mode: /sandbox/.test(String(env.PAYPAL_BASE_URL)) ? 'sandbox' : 'live', webhook: Boolean(process.env.PAYPAL_WEBHOOK_ID) },
+      google_play: {
+        configured: gp.isConfigured(), packageName: env.GOOGLE_PLAY_PACKAGE_NAME,
+        rtdn: { configured: Boolean(env.GOOGLE_PLAY_RTDN_AUDIENCE || env.GOOGLE_PLAY_RTDN_TOKEN), mode: env.GOOGLE_PLAY_RTDN_AUDIENCE ? 'oidc' : (env.GOOGLE_PLAY_RTDN_TOKEN ? 'token' : null), endpoint: `${env.APP_URL}/api/billing/google-play/rtdn` },
+      },
     },
+    removed: ['manual_transfer', 'paypal', 'binance_pay', 'redotpay', 'baridimob', 'usdt_trc20'],
   });
 });
-const putPaymentMethods = asyncHandler(async (req, res) => {
-  const b = req.body || {};
-  const patch = { payments: {} };
-  if (Array.isArray(b.methods)) patch.payments.methods = b.methods;
-  if (b.playBillingOnly !== undefined) patch.payments.playBillingOnly = Boolean(b.playBillingOnly);
-  const s = await updateSettings(patch);
-  await audit(req.user, 'PAYMENT_METHODS_UPDATE', null, { methods: s.payments.methods.map((m) => ({ key: m.key, enabled: m.enabled, currency: m.currency, minAmountCents: m.minAmountCents, maxAmountCents: m.maxAmountCents, feePercent: m.feePercent })), playBillingOnly: s.payments.playBillingOnly });
-  res.json({ success: true, payments: s.payments });
+/** v1.8: other payment methods were removed: nothing can be re-enabled from the panel. */
+const putPaymentMethods = asyncHandler(async () => {
+  throw new AppError('طرق الدفع الأخرى أُزيلت. Google Play هو طريقة الدفع الوحيدة.', 410, 'PAYMENT_METHOD_REMOVED');
 });
 const paymentTransactions = asyncHandler(async (req, res) => {
   res.json({ success: true, ...(await payments.listTransactions(req.query)) });

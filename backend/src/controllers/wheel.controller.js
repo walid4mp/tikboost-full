@@ -5,7 +5,7 @@ const { asyncHandler } = require('../utils/helpers');
 const { getSettings, getOrCreateDailyUsage } = require('../services/appSettings.service');
 const { buildRewardStatus } = require('./rewards.controller');
 
-/** GET /api/wheel/prizes - the segments THIS user can win (with server-computed chance) + the user's wheel status. */
+/** GET /api/wheel/prizes - the segments THIS user can win (no odds: admin-only since v1.8) + the user's wheel status. */
 const prizes = asyncHandler(async (req, res) => {
   const [list, cfg, settings, usage] = await Promise.all([
     lucky.prizesFor(req.user.id), lucky.getConfig(), getSettings(), getOrCreateDailyUsage(req.user.id),
@@ -17,6 +17,7 @@ const prizes = asyncHandler(async (req, res) => {
     status: await lucky.userStatus(prisma, req.user.id, cfg, Date.now(), usage),
     rewards: buildRewardStatus(settings, usage),
     confettiThreshold: cfg.confettiThreshold,
+    terms: cfg.terms, // published rules (v1.8) — the odds are never sent to users
   });
 });
 

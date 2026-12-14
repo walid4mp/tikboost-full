@@ -127,18 +127,16 @@ async function verifyEmail({ email, emailRaw, code, deviceId, ip, issueTokens })
       notifications.push([user.id, 'مرحباً بك في TIKBOZ 🎉', `تم تأكيد بريدك وحصلت على ${bonusGranted} نقطة ترحيبية.`, 'reward']);
     }
 
-    // referral rewards + invite qualification (only after verification)
+    // referral (only after verification). v1.8: the referrer is paid when the invite becomes QUALIFIED (inside
+    // qualifyInvite, once, idempotent) — here only the friend's own welcome bonus, on a fresh install.
     const invite = await tx.referralInvite.findUnique({ where: { refereeId: user.id } });
     if (invite && invite.status !== 'REJECTED' && user.referredById) {
-      const exists = await tx.pointLog.findFirst({ where: { userId: user.referredById, reason: 'REFERRAL_BONUS', refType: 'User', refId: user.id } });
-      if (!exists) {
-        const bonus = settings.referralProgram?.perQualifiedEnabled === false ? 0n : BigInt(settings.rewards.referralBonusPoints || 0);
-        if (bonus > 0n) await adjustPoints(user.referredById, bonus, 'REFERRAL_BONUS', { refType: 'User', refId: user.id, note: 'Referral signup (verified)' }, tx);
-        notifications.push([user.referredById, 'صديق جديد انضم 💰', `انضم ${user.name} عبر رابطك وأكّد حسابه.`, 'reward']);
-        const newBonus = BigInt(settings.rewards.referralNewUserBonusPoints || 0);
-        if (newBonus > 0n && deviceOk) await adjustPoints(user.id, newBonus, 'REFERRAL_BONUS', { refType: 'Referrer', refId: user.referredById, note: 'Referral welcome bonus' }, tx);
+      notifications.push([user.referredById, 'صديق جديد انضم 💰', `انضم ${user.name} عبر رابطك وأكّد حسابه.`, 'reward']);
+      const newBonus = BigInt(settings.rewards.referralNewUserBonusPoints || 0);
+      if (newBonus > 0n && deviceOk) {
+        await adjustPoints(user.id, newBonus, 'REFERRAL_BONUS', { kind: 'REFERRAL_WELCOME', refType: 'Referrer', refId: user.referredById, idempotencyKey: `ref-welcome:${user.id}`, note: 'Referral welcome bonus' }, tx);
       }
-      await referral.qualifyInviteForReferee(tx, user.id, cfg);
+      await referral.qualifyInviteForReferee(tx, user.id, cfg, notifications);
     }
 
     const fresh = await tx.user.findUnique({ where: { id: user.id } });

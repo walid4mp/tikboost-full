@@ -57,7 +57,10 @@ app.use('/api', apiLimiter);
 app.use(require('./services/maintenance.service').gate());
 
 app.use('/admin', express.static(path.join(__dirname, '..', '..', 'admin-panel')));
-app.get('/', (_req, res) => res.redirect('/admin/'));
+// v1.8: `/?ref=CODE` (referral links shared by older apps) goes to the invitation page, not to the admin login
+const invite = require('./controllers/invite.controller');
+app.get('/', invite.root);
+app.get('/invite/:code', invite.landing);
 app.get('/health', (_req, res) => res.json({ ok: true, app: env.APP_NAME, ts: Date.now() }));
 
 app.use('/api', require('./routes/public.routes'));
@@ -67,6 +70,7 @@ app.use('/api/campaigns', require('./routes/campaign.routes'));
 app.use('/api/tasks', require('./routes/task.routes'));
 app.use('/api/packages', require('./routes/package.routes'));
 app.use('/api/payments', require('./routes/payments.routes'));
+app.use('/api/billing', require('./routes/billing.routes'));
 app.use('/api/referrals', require('./routes/referral.routes'));
 app.use('/api/notifications', require('./routes/notification.routes'));
 app.use('/api/vip', require('./routes/vip.routes'));

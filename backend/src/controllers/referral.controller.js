@@ -31,7 +31,9 @@ const summary = asyncHandler(async (req, res) => {
   res.json({
     success: true,
     code: req.user.referralCode,
-    link: `${process.env.APP_URL || ''}/?ref=${req.user.referralCode}`,
+    // v1.8: a real invitation page (the old `/?ref=` link opened the admin login page)
+    link: `${String(process.env.APP_URL || '').replace(/\/+$/, '')}/invite/${req.user.referralCode}`,
+    playLink: require('./invite.controller').playLinkFor(req.user.referralCode, settings.app.downloadUrl || undefined),
     downloadUrl: settings.app.downloadUrl || '',
     friends: stats.invitedCount,
     successful: stats.successfulCount,
