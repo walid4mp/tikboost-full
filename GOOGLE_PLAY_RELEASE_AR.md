@@ -29,7 +29,7 @@ git tag v1.3.0 && git push origin v1.3.0
 عند وسم `v*` يُفرض التوقيع بالمفتاح الحقيقي (يفشل البناء إن لم تُضبط الأسرار)، وتجد `app-release.aab` في Artifacts أو في GitHub Release.
 
 ## 3) Play Console
-1. أنشئ التطبيق بحزمة `com.tikboost.wh.app`، وفعّل **Play App Signing**.
+1. تطبيق Play Console مسجّل بالحزمة `com.whsto.tikboz` (يبنيها `flutter build appbundle` تلقائياً)، وفعّل **Play App Signing**.
 2. ارفع `app-release.aab` إلى مسار Internal testing أولاً.
 3. أكمل: سياسة الخصوصية، Data safety (الحساب، الإشعارات، الإعلانات، المشتريات)، تصنيف المحتوى، الإعلانات = نعم.
 4. للمشتريات داخل التطبيق: أنشئ المنتجات بنفس `PointPackage.slug` وفق `GOOGLE_PLAY_BILLING_SETUP_AR.md`.

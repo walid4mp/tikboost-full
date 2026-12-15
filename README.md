@@ -198,6 +198,6 @@ The protected primary Super Admin is `admin1@tikboost.app`.
 
 
 ### Brand identity
-- App name: `TIKBOZ` (Android applicationId kept as `com.tikboost.wh.app` so existing installs keep updating)
+- App name: `TIKBOZ`. Android applicationId: `com.whsto.tikboz` for the Google Play AAB; `com.tikboost.wh.app` kept for the website APK so existing installs keep updating (see `flutter-app/android/app/build.gradle`)
 - Arabic tagline: `تفاعل أكثر • اربح أكثر • انمُ معنا ✨`
 - Updated launcher, web, and store icon assets are in `flutter-app/assets/icons/`.

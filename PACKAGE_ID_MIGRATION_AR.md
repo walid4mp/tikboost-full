@@ -1,14 +1,12 @@
-# تحديث اسم الحزمة إلى com.tikboost.wh.app
+# معرّف الحزمة (Android applicationId) — TIKBOZ v1.8
 
-تم تحديث applicationId وnamespace وتعريفات Kotlin/Java ومسارات ملفات Android وإعدادات Google Play في المشروع.
+| البناء | الأمر | applicationId |
+|---|---|---|
+| Google Play (AAB) | `flutter build appbundle` | `com.whsto.tikboz` (المسجّل في Play Console) |
+| نسخة الموقع (APK) | `flutter build apk` | `com.tikboost.wh.app` (تبقى كي تصل التحديثات لمن ثبّتها) |
 
-## مطلوب قبل تسجيل الدخول والإشعارات الفعلية
-1. افتح Firebase Console للمشروع الذي يستخدمه TikBoost.
-2. أضف تطبيق Android جديدًا بالمعرّف `com.tikboost.wh.app`.
-3. أضف SHA-1 وSHA-256 من شهادة التوقيع التي ستستخدمها، ثم فعّل Google Sign-In في Authentication إذا كان مستخدمًا.
-4. نزّل `google-services.json` الجديد واستبدل `flutter-app/android/app/google-services.json`. لا تعدّل الملف القديم يدويًا باعتباره بديلًا عن تسجيل التطبيق الجديد.
-5. حدّث إعدادات OAuth/Google Sign-In المرتبطة بالحزمة الجديدة إذا طلبت Firebase ذلك.
-6. في Render، اضبط `GOOGLE_PLAY_PACKAGE_NAME=com.tikboost.wh.app`.
-7. أنشئ/استخدم تطبيق Google Play Console المسجل بالمعرّف نفسه، ثم أعد بناء AAB واختبره.
-
-اسم الحزمة لا يمكن تغييره لتطبيق Play Console الذي تم إنشاؤه بالفعل؛ إن أنشأت التطبيق بمعرّف مختلف، يجب إنشاء تطبيق جديد أو متابعة المعرف الذي سجلته.
+- الاختيار تلقائي في `flutter-app/android/app/build.gradle`: كل بناء `bundle` يأخذ `com.whsto.tikboz`. يمكن فرض قيمة أخرى بالمتغير `TIKBOZ_APPLICATION_ID`.
+- مساحة الأسماء (`namespace`) ومسارات Kotlin/Java ما زالت `com.tikboost.wh.app`. هذا لا يؤثر على معرّف التطبيق.
+- Firebase (المشروع `tikboost-df79c`) فيه تطبيقا Android للحزمتين، و`google-services.json` يحتوي الاثنين.
+- الخادم (Render): `GOOGLE_PLAY_PACKAGE_NAME=com.whsto.tikboz`، لأن التحقق من مشتريات Google Play يتم لتطبيق Play.
+- مطلوب يدوياً: أضف بصمتَي SHA-1 وSHA-256 لمفتاح الرفع ولمفتاح Play App Signing إلى تطبيق Firebase `com.whsto.tikboz`، قبل تفعيل تسجيل الدخول بـGoogle في نسخة Play.
