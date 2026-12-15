@@ -54,6 +54,24 @@ if (releaseStoreFilePath) {
 def hasReleaseSigning = releaseStoreFile != null && releaseStoreFile.exists() &&
         releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
+// ---------------------------------------------------------------------------
+// Application id (TIKBOZ v1.8)
+//   Google Play (AAB, `flutter build appbundle` -> bundleRelease/bundleDebug): com.whsto.tikboz,
+//     the package registered in Google Play Console.
+//   Website APK (`flutter build apk`): com.tikboost.wh.app, so phones that installed the APK
+//     keep receiving updates.
+// The Kotlin/Java code keeps the namespace com.tikboost.wh.app (namespace != applicationId).
+// Override for a special build: TIKBOZ_APPLICATION_ID env var or -PTIKBOZ_APPLICATION_ID=...
+// google-services.json must contain a client for every application id that is built.
+// ---------------------------------------------------------------------------
+def playApplicationId = 'com.whsto.tikboz'
+def websiteApplicationId = 'com.tikboost.wh.app'
+def requestedTasks = gradle.startParameter.taskNames.collect { it.toLowerCase() }
+def isBundleBuild = requestedTasks.any { it.contains('bundle') }
+def tikbozApplicationId = (project.findProperty('TIKBOZ_APPLICATION_ID') ?: System.getenv('TIKBOZ_APPLICATION_ID') ?:
+        (isBundleBuild ? playApplicationId : websiteApplicationId)).toString().trim()
+logger.lifecycle("TIKBOZ applicationId: ${tikbozApplicationId} (${isBundleBuild ? 'Google Play bundle' : 'APK'})")
+
 // AdMob application id. The default is Google's public TEST id: replace it with
 // your real id via -PADMOB_APP_ID=... or the ADMOB_APP_ID environment variable.
 def admobAppId = project.findProperty('ADMOB_APP_ID') ?: System.getenv('ADMOB_APP_ID') ?: 'ca-app-pub-3940256099942544~3347511713'
@@ -74,7 +92,7 @@ android {
     }
 
     defaultConfig {
-        applicationId 'com.tikboost.wh.app'
+        applicationId tikbozApplicationId
         minSdk flutter.minSdkVersion
         targetSdk flutter.targetSdkVersion
         versionCode flutterVersionCode.toInteger()

@@ -41,7 +41,7 @@ test('no stored settings row (fresh database) is a no-op; the built-in defaults 
   assert.equal(T.fake._state().appSetting.length, 0);
   assert.equal(DEFAULT_SETTINGS.app.name, 'TIKBOZ');
   assert.ok(DEFAULT_SETTINGS.app.privacyUrl.includes('/tikboz/') && DEFAULT_SETTINGS.app.termsUrl.includes('/tikboz/'));
-  // the Google Play package id (com.tikboost.wh.app) is a permanent technical id, not the brand: it cannot change
+  // the website APK package id (com.tikboost.wh.app) is a permanent technical id, not the brand: it cannot change
   const visible = JSON.stringify(DEFAULT_SETTINGS).replace(/com\.tikboost\.wh\.app/g, '');
   assert.ok(!visible.match(/tik\s*boost/i), 'no old brand left in the default settings');
 });

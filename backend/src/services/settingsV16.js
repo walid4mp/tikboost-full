@@ -12,7 +12,8 @@
 const OFFICIAL_PRIVACY_URL = 'https://whsto.com/tikboz/privacy/';
 const OFFICIAL_TERMS_URL = 'https://whsto.com/tikboz/terms/';
 const OFFICIAL_SITE_URL = 'https://whsto.com';
-const PLAY_URL = 'https://play.google.com/store/apps/details?id=com.tikboost.wh.app';
+// the Google Play listing (package registered in Play Console; the website APK keeps com.tikboost.wh.app)
+const PLAY_URL = 'https://play.google.com/store/apps/details?id=com.whsto.tikboz';
 const CAMPAIGN_TYPES = ['FOLLOWERS', 'LIKES', 'VIEWS', 'COMMENTS'];
 const MAINTENANCE_FEATURES = ['signup', 'tasks', 'campaigns', 'purchases', 'wheel', 'rewards', 'referrals', 'vip', 'offers'];
 // Download links the app may open. Anything else is refused when saved (no update from unknown sources).
