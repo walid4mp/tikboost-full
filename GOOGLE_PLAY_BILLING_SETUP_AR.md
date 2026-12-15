@@ -12,7 +12,7 @@
 
 | المتغير | القيمة |
 |---|---|
-| `GOOGLE_PLAY_PACKAGE_NAME` | `com.tikboost.wh.app` (يجب أن يطابق `applicationId`) |
+| `GOOGLE_PLAY_PACKAGE_NAME` | `com.whsto.tikboz` (حزمة تطبيق Google Play؛ نسخة الموقع APK تبقى `com.tikboost.wh.app`) |
 | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | محتوى ملف JSON لحساب الخدمة كاملاً |
 | `GOOGLE_PLAY_RTDN_AUDIENCE` + `GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT` | (موصى به) لمصادقة إشعارات Pub/Sub عبر OIDC |
 | `GOOGLE_PLAY_RTDN_TOKEN` | (بديل) سرّ عشوائي طويل يُضاف إلى رابط الدفع `?token=` |

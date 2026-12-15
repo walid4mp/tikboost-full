@@ -194,6 +194,8 @@ jobs:
           unzip -tq "$APK"
           "$BT/apksigner" verify --verbose --print-certs "$APK" | head -8
           "$BT/aapt2" dump badging "$APK" | grep -E "^package:|^sdkVersion|^targetSdkVersion"
+          # the website APK keeps its package so installed phones still update
+          "$BT/aapt2" dump badging "$APK" | grep -q "^package: name='com.tikboost.wh.app'" || { echo "::error::APK package is not com.tikboost.wh.app"; exit 1; }
           "$BT/zipalign" -c 4 "$APK" && echo "zipalign OK"
           sha256sum "$APK" | tee "$APK.sha256"
 
@@ -205,6 +207,23 @@ jobs:
         run: |
           keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab > "$RUNNER_TEMP/aab-cert.txt" 2>&1 || true
           head -12 "$RUNNER_TEMP/aab-cert.txt"
+
+      - name: Verify AAB (package com.whsto.tikboz, versionCode, signature, SHA-256)
+        run: |
+          AAB=build/app/outputs/bundle/release/app-release.aab
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar \
+            || curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" https://dl.google.com/dl/android/maven2/com/android/tools/build/bundletool/1.18.1/bundletool-1.18.1.jar
+          BT="java -jar $RUNNER_TEMP/bundletool.jar"
+          PKG=$($BT dump manifest --bundle "$AAB" --xpath /manifest/@package)
+          CODE=$($BT dump manifest --bundle "$AAB" --xpath /manifest/@android:versionCode)
+          NAME=$($BT dump manifest --bundle "$AAB" --xpath /manifest/@android:versionName)
+          echo "package=$PKG versionCode=$CODE versionName=$NAME"
+          test "$PKG" = "com.whsto.tikboz" || { echo "::error::AAB package is $PKG, expected com.whsto.tikboz"; exit 1; }
+          test "$CODE" -ge 1 || { echo "::error::invalid versionCode $CODE"; exit 1; }
+          jarsigner -verify "$AAB" > "$RUNNER_TEMP/aab-verify.txt" 2>&1; tail -3 "$RUNNER_TEMP/aab-verify.txt"
+          grep -q "jar verified" "$RUNNER_TEMP/aab-verify.txt" || { echo "::error::AAB signature does not verify"; exit 1; }
+          if grep -q "CN=Android Debug" "$RUNNER_TEMP/aab-cert.txt"; then echo "::warning::AAB is signed with the DEBUG key: Google Play will reject it"; fi
+          sha256sum "$AAB" | tee "$AAB.sha256"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -219,7 +238,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tikboz-release-aab
-          path: flutter-app/build/app/outputs/bundle/release/app-release.aab
+          path: |
+            flutter-app/build/app/outputs/bundle/release/app-release.aab
+            flutter-app/build/app/outputs/bundle/release/app-release.aab.sha256
           if-no-files-found: error
 
       - name: Publish GitHub Release

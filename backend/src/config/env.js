@@ -26,7 +26,7 @@ module.exports = {
     process.env.SOCKET_CORS_ORIGIN || (NODE_ENV === 'production' ? APP_URL : '*'),
   ENABLE_GOOGLE_LOGIN: (process.env.ENABLE_GOOGLE_LOGIN || 'false') === 'true',
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
-  GOOGLE_PLAY_PACKAGE_NAME: process.env.GOOGLE_PLAY_PACKAGE_NAME || 'com.tikboost.wh.app',
+  GOOGLE_PLAY_PACKAGE_NAME: process.env.GOOGLE_PLAY_PACKAGE_NAME || 'com.whsto.tikboz', // the Play Console app (Google Play build)
   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '',
   // v1.8 Google Play Real-time developer notifications (Pub/Sub push). Configure at least one:
   //  - GOOGLE_PLAY_RTDN_AUDIENCE: the "audience" set on the authenticated push subscription (OIDC token checked)
