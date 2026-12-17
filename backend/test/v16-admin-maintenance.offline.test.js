@@ -28,7 +28,8 @@ test('PERM 1. least privilege: role defaults, explicit lists, high-risk permissi
   assert.equal(perms.hasAdminPermission({ role: 'ADMIN', adminPermissions: [] }, 'points_bulk'), false);
   assert.equal(perms.hasAdminPermission({ role: 'ADMIN', adminPermissions: [] }, 'admins'), false);
   assert.equal(perms.hasAdminPermission({ role: 'MODERATOR', adminPermissions: null }, 'points'), false);
-  assert.equal(perms.hasAdminPermission({ role: 'FINANCE', adminPermissions: [] }, 'payments'), true);
+  assert.equal(perms.hasAdminPermission({ role: 'FINANCE', adminPermissions: [] }, 'points'), true);
+  assert.equal(perms.hasAdminPermission({ role: 'FINANCE', adminPermissions: ['payments', 'purchases'] }, 'payments'), false, 'v2.0: payment permissions no longer exist');
   assert.equal(perms.hasAdminPermission({ role: 'MODERATOR', adminPermissions: ['points'] }, 'points'), true);
   assert.equal(perms.hasAdminPermission({ role: 'USER', adminPermissions: ['*'] }, 'users'), false, 'a USER is never staff');
 });
@@ -111,7 +112,6 @@ test('MAINT 1. FULL maintenance: API answers 503 MAINTENANCE; admin/state/health
   assert.ok(blocked.body.maintenance.secondsLeft > 3500, 'countdown data');
   assert.equal((await gate('/api/admin/stats')).body, undefined, 'admin API is never blocked');
   assert.equal((await gate('/api/app/state')).body, undefined);
-  assert.equal((await gate('/api/payments/paypal/webhook')).body, undefined, 'provider webhooks are never lost');
   assert.equal((await gate('/api/tasks', tok(staff))).body, undefined, 'staff allowed');
   assert.equal((await gate('/api/tasks', tok(tester))).body, undefined, 'exempt test account allowed');
 });
@@ -119,13 +119,13 @@ test('MAINT 1. FULL maintenance: API answers 503 MAINTENANCE; admin/state/health
 test('MAINT 2. PARTIAL maintenance blocks only the chosen features; switching off restores access at once', async () => {
   const u = await user();
   const tok = signAccess({ sub: u.id, role: 'USER', tv: 0 });
-  await updateSettings({ app: { maintenance: { enabled: true, mode: 'PARTIAL', features: ['purchases'] } } });
+  await updateSettings({ app: { maintenance: { enabled: true, mode: 'PARTIAL', features: ['wheel'] } } });
   maintenance.invalidate();
-  assert.equal((await gate('/api/packages/buy', tok)).status, 503);
+  assert.equal((await gate('/api/wheel/spin', tok)).status, 503);
   assert.equal((await gate('/api/tasks', tok)).body, undefined);
   await updateSettings({ app: { maintenance: { enabled: false } } });
   maintenance.invalidate();
-  assert.equal((await gate('/api/packages/buy', tok)).body, undefined, '"retry" succeeds after the admin switches it off');
+  assert.equal((await gate('/api/wheel/spin', tok)).body, undefined, '"retry" succeeds after the admin switches it off');
 });
 
 test('UPDATES. optional vs forced decision per build; unknown download hosts refused', async () => {

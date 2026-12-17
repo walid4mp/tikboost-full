@@ -11,7 +11,6 @@ r.post  ('/change-password',     ctrl.changePasswordValidators, validate, ctrl.c
 r.post  ('/delete-account/request', ctrl.requestDeleteAccount);
 r.post  ('/delete-account',      ctrl.deleteAccountValidators, validate, ctrl.deleteAccount);
 r.get   ('/points/history',     ctrl.pointHistory);
-r.get   ('/purchases',          ctrl.purchaseHistory);
 r.get   ('/stats',              ctrl.activityStats);
 r.get   ('/ad-config',          ctrl.getAdConfig);
 r.post  ('/ad-events',          require('./../controllers/admin.controller').recordAdEvent);

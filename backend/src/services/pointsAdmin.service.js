@@ -59,9 +59,8 @@ async function userPointsProfile(userId) {
     select: { id: true, name: true, email: true, role: true, status: true, points: true, totalEarned: true, totalSpent: true, vipProUntil: true, vipPlanKey: true, referralCode: true, createdAt: true, deletedAt: true },
   });
   if (!user) throw new AppError('المستخدم غير موجود', 404, 'USER_NOT_FOUND');
-  const [logs, purchases, rewardsAgg, lots] = await Promise.all([
+  const [logs, rewardsAgg, lots] = await Promise.all([
     prisma.pointLog.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 50 }),
-    prisma.purchase.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, status: true, priceCents: true, currency: true, method: true, pointsGiven: true, createdAt: true, approvedAt: true, refundedAt: true, providerRef: true, reference: true } }),
     prisma.pointLog.aggregate({ where: { userId, delta: { gt: 0n }, reason: { notIn: ['PURCHASE', 'REFUND'] } }, _sum: { delta: true } }),
     prisma.pointLot.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 20 }),
   ]);
@@ -73,7 +72,6 @@ async function userPointsProfile(userId) {
     user: { ...user, points: s(user.points), totalEarned: s(user.totalEarned), totalSpent: s(user.totalSpent), vip: Boolean(user.vipProUntil && user.vipProUntil > now) },
     totals: { earned: s(user.totalEarned), used: s(user.totalSpent), rewards: s(rewardsAgg._sum.delta || 0n) },
     logs: logs.map((l) => ({ ...l, delta: s(l.delta), balanceAfter: s(l.balanceAfter), balanceBefore: l.balanceBefore == null ? null : s(l.balanceBefore), actor: l.actorId ? (actorById.get(l.actorId) || { id: l.actorId }) : null })),
-    purchases: purchases.map((p) => ({ ...p, pointsGiven: s(p.pointsGiven) })),
     // v1.8 temporary points (what is left of each grant and when it expires)
     lots: lots.map((l) => ({ ...l, amount: s(l.amount), remaining: s(l.remaining) })),
     temporaryRemaining: s(lots.filter((l) => l.status === 'ACTIVE').reduce((a, l) => a + BigInt(l.remaining), 0n)),

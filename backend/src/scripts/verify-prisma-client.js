@@ -6,11 +6,9 @@ const REQUIRED_FIELDS = {
   // TIKBOZ v1.6
   User: ['gender', 'countryCode', 'referralAdjustTotal', 'referralAdjustReward', 'vipPlanKey'],
   PointLog: ['idempotencyKey', 'balanceBefore', 'actorId', 'kind', 'batchId'],
-  Purchase: ['providerRef', 'refundedAt', 'refundShortfall'],
   PointBatch: ['idempotencyKey', 'status'],
   EmailLog: ['purpose', 'status', 'errorCode'],
   ReferralAdjustment: ['delta', 'countBefore', 'countAfter', 'idempotencyKey'],
-  PaymentEvent: ['provider', 'eventId'],
   VipRewardClaim: ['userId', 'kind', 'dayKey'],
   AppRelease: ['version', 'build'],
   // TIKBOZ v1.7 (wheels)

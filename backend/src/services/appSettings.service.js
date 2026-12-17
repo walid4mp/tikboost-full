@@ -218,18 +218,6 @@ const DEFAULT_SETTINGS = {
         rewardPoints: 250,
       },
       {
-        key: 'purchase_1',
-        metric: 'purchases_approved',
-        titleEn: 'First purchase',
-        titleFr: 'Premier achat',
-        descriptionEn: 'Complete your first successful purchase.',
-        descriptionFr: 'Effectuez votre premier achat réussi.',
-        title: 'أول عملية شراء',
-        description: 'أكمل أول عملية شراء ناجحة.',
-        target: 1,
-        rewardPoints: 300,
-      },
-      {
         key: 'referrals_3',
         metric: 'referrals_count',
         titleEn: 'App ambassador',
@@ -277,16 +265,6 @@ const DEFAULT_SETTINGS = {
     minQuantity: 10,
     maxQuantity: 100000,
   },
-  // v1.8: Google Play Billing is the ONLY payment method (manual transfer, PayPal, Binance Pay, RedotPay,
-  // BaridiMob and USDT were removed). Old purchase / VIP rows keep their method for history.
-  payments: {
-    provider: 'google_play',
-    playBillingOnly: true,
-    methodsSeeded: true,
-    methods: [
-      { key: 'google_play', label: 'Google Play', enabled: true, type: 'google_play', currency: 'USD', icon: '▶️', logoKey: 'google_play', sortOrder: 0 },
-    ],
-  },
   notifications: {
     enabled: true,
     reminderEnabled: true,
@@ -300,19 +278,17 @@ const DEFAULT_SETTINGS = {
   },
   vipPro: {
     enabled: true,
-    monthlyPriceCents: 1000,
-    currency: 'USD',
     bonusPerTask: 5,
     priorityBoost: true,
     rewards: V16.DEFAULT_VIP_REWARDS,
-    // v1.9: Google Play subscriptions of tools/play/catalog.json (key = product id; the price shown comes from Google)
+    // v2.0: TIKBOZ is free: a VIP plan is only a duration granted by the wheels or by an admin (nothing is sold)
     plans: [
-      { key: 'vip_weekly', productId: 'vip_weekly', name: 'VIP أسبوعي', priceCents: 199, durationDays: 7, bonusPerTask: 25, period: 'WEEKLY', badge: '', enabled: true, sortOrder: 0 },
-      { key: 'vip_monthly', productId: 'vip_monthly', name: 'VIP شهري', priceCents: 499, durationDays: 30, bonusPerTask: 50, period: 'MONTHLY', badge: '3 أيام مجاناً', enabled: true, sortOrder: 1 },
-      { key: 'vip_pro_monthly', productId: 'vip_pro_monthly', name: 'VIP PRO شهري', priceCents: 999, durationDays: 30, bonusPerTask: 100, period: 'MONTHLY', badge: 'الأكثر طلباً', enabled: true, sortOrder: 2 },
-      { key: 'vip_quarterly', productId: 'vip_quarterly', name: 'VIP ثلاثة أشهر', priceCents: 1299, durationDays: 90, bonusPerTask: 50, period: 'QUARTERLY', badge: 'وفّر 13%', enabled: true, sortOrder: 3 },
-      { key: 'vip_yearly', productId: 'vip_yearly', name: 'VIP سنوي', priceCents: 3999, durationDays: 365, bonusPerTask: 50, period: 'YEARLY', badge: 'وفّر 33%', enabled: true, sortOrder: 4 },
-      { key: 'vip_pro_yearly', productId: 'vip_pro_yearly', name: 'VIP PRO سنوي', priceCents: 7999, durationDays: 365, bonusPerTask: 100, period: 'YEARLY', badge: 'وفّر 33%', enabled: true, sortOrder: 5 },
+      { key: 'vip_weekly', name: 'VIP أسبوعي', durationDays: 7, bonusPerTask: 25, period: 'WEEKLY', badge: '', enabled: true, sortOrder: 0 },
+      { key: 'vip_monthly', name: 'VIP شهري', durationDays: 30, bonusPerTask: 50, period: 'MONTHLY', badge: '', enabled: true, sortOrder: 1 },
+      { key: 'vip_pro_monthly', name: 'VIP PRO شهري', durationDays: 30, bonusPerTask: 100, period: 'MONTHLY', badge: '', enabled: true, sortOrder: 2 },
+      { key: 'vip_quarterly', name: 'VIP ثلاثة أشهر', durationDays: 90, bonusPerTask: 50, period: 'QUARTERLY', badge: '', enabled: true, sortOrder: 3 },
+      { key: 'vip_yearly', name: 'VIP سنوي', durationDays: 365, bonusPerTask: 50, period: 'YEARLY', badge: '', enabled: true, sortOrder: 4 },
+      { key: 'vip_pro_yearly', name: 'VIP PRO سنوي', durationDays: 365, bonusPerTask: 100, period: 'YEARLY', badge: '', enabled: true, sortOrder: 5 },
     ],
   },
   updates: V16.DEFAULT_UPDATES,
@@ -441,11 +417,6 @@ function normalizeCampaignRules(rules = {}) {
   return { minQuantity, maxQuantity };
 }
 
-/** v1.8: whatever was stored, the only method is Google Play (stored manual methods are ignored, not trusted). */
-function normalizePaymentMethods() {
-  return DEFAULT_SETTINGS.payments.methods.map((m) => ({ ...m }));
-}
-
 function normalizeContactLinks(links) {
   const list = Array.isArray(links) ? links : DEFAULT_SETTINGS.app.contactLinks;
   const normalized = list
@@ -510,7 +481,8 @@ function normalizeAchievementItems(items) {
       target: clampInt(item?.target, 1, 1000000, 1),
       rewardPoints: clampInt(item?.rewardPoints, 0, 1000000, 0),
     }))
-    .filter((item) => item.key);
+    // v2.0: there are no purchases any more, so the old "first purchase" achievement can never be shown again
+    .filter((item) => item.key && item.metric !== 'purchases_approved');
 }
 
 function normalizeChestRewards(items) {
@@ -622,15 +594,16 @@ function normalizeSettings(input) {
   merged.campaignPricing = normalizeCampaignPricing(merged.campaignPricing);
   merged.campaignRewards = normalizeCampaignRewards(merged.campaignRewards);
   merged.campaignRules = normalizeCampaignRules(merged.campaignRules);
-  // v1.8: Google Play Billing only, for every channel (not an admin switch any more)
-  merged.payments = { provider: 'google_play', playBillingOnly: true, methodsSeeded: true, methods: normalizePaymentMethods() };
+  // v2.0: TIKBOZ is free: no payment settings and no VIP prices are kept or sent (old stored values are dropped)
+  delete merged.payments;
   merged.vipPro = merged.vipPro || {};
+  delete merged.vipPro.monthlyPriceCents;
+  delete merged.vipPro.currency;
   merged.vipPro.enabled = normalizeBool(merged.vipPro.enabled, DEFAULT_SETTINGS.vipPro.enabled);
-  merged.vipPro.monthlyPriceCents = clampInt(merged.vipPro.monthlyPriceCents, 1, 100000000, DEFAULT_SETTINGS.vipPro.monthlyPriceCents);
   merged.vipPro.bonusPerTask = clampInt(merged.vipPro.bonusPerTask, 0, 100000, DEFAULT_SETTINGS.vipPro.bonusPerTask);
   merged.vipPro.priorityBoost = normalizeBool(merged.vipPro.priorityBoost, DEFAULT_SETTINGS.vipPro.priorityBoost);
   const plans = Array.isArray(merged.vipPro.plans) ? merged.vipPro.plans : DEFAULT_SETTINGS.vipPro.plans;
-  const normalizedPlans = plans.map((item, i) => ({ key: normalizeString(item?.key, `vip_${i+1}`), productId: normalizeString(item?.productId, normalizeString(item?.key, `vip_${i+1}`)), name: normalizeString(item?.name, `VIP PRO ${item?.durationDays || 30} يوم`), priceCents: clampInt(item?.priceCents, 1, 100000000, 1000), durationDays: clampInt(item?.durationDays, 1, 3650, 30), bonusPerTask: clampInt(item?.bonusPerTask, 0, 100000, merged.vipPro.bonusPerTask), enabled: normalizeBool(item?.enabled, true), sortOrder: clampInt(item?.sortOrder, 0, 100000, i) }));
+  const normalizedPlans = plans.map((item, i) => ({ key: normalizeString(item?.key, `vip_${i+1}`), name: normalizeString(item?.name, `VIP PRO ${item?.durationDays || 30} يوم`), durationDays: clampInt(item?.durationDays, 1, 3650, 30), bonusPerTask: clampInt(item?.bonusPerTask, 0, 100000, merged.vipPro.bonusPerTask), enabled: normalizeBool(item?.enabled, true), sortOrder: clampInt(item?.sortOrder, 0, 100000, i) }));
   // Keep existing admin custom plans, while automatically adding the TIKBOZ recommended tiers once.
   // v1.6: only until the first save (plansSeeded): afterwards an admin may delete a recommended tier for good.
   const existingKeys = new Set(normalizedPlans.map((p) => p.key));
@@ -709,7 +682,6 @@ module.exports = {
   normalizeCampaignPricing,
   normalizeCampaignRewards,
   normalizeCampaignRules,
-  normalizePaymentMethods,
   getSettings,
   updateSettings,
   getOrCreateDailyUsage,

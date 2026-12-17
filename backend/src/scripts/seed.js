@@ -10,7 +10,7 @@
  *    committed to the repository is rotated at boot (to the private env secret for the env admin, to a random
  *    unknown value for the others) and its sessions are revoked
  *  - existing accounts are never reset on boot (password, points, status, role are left alone)
- *  - default wheel prizes / packages are created once; later edits made in the admin panel are never reverted
+ *  - default wheel prizes are created once; later edits made in the admin panel are never reverted
  */
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
@@ -35,14 +35,6 @@ function isStrongSecret(pw) {
 const DEV_ADMIN_USERS = [
   { email: 'admin1@tikboost.app', role: 'SUPER_ADMIN', name: 'Admin 1' },
   { email: 'admin2@tikboost.app', role: 'ADMIN', name: 'Admin 2' },
-];
-
-const PACKAGES = [
-  { slug: 'starter', name: 'Starter', priceCents: 100, points: 100000n, bonusPoints: 0n, sortOrder: 1 },
-  { slug: 'basic', name: 'Basic', priceCents: 500, points: 500000n, bonusPoints: 50000n, sortOrder: 2 },
-  { slug: 'pro', name: 'Pro', priceCents: 1000, points: 1000000n, bonusPoints: 120000n, sortOrder: 3 },
-  { slug: 'elite', name: 'Elite', priceCents: 2500, points: 2800000n, bonusPoints: 400000n, sortOrder: 4 },
-  { slug: 'vip', name: 'VIP', priceCents: 5000, points: 6000000n, bonusPoints: 1000000n, sortOrder: 5 },
 ];
 
 const WHEEL = [
@@ -188,18 +180,6 @@ async function wasSeeded(key) {
   return !!(await prisma.appSetting.findUnique({ where: { key } }));
 }
 
-async function ensurePackages() {
-  const MARK = 'seed.packages.v1';
-  if (await wasSeeded(MARK)) return;
-  if ((await prisma.pointPackage.count()) === 0) {
-    for (const pkg of PACKAGES) {
-      await prisma.pointPackage.create({ data: { ...pkg, currency: 'USD', isActive: true } });
-    }
-    console.log(`✓ Packages created: ${PACKAGES.length}`);
-  }
-  await markSeeded(MARK); // from now on the admin panel owns these rows
-}
-
 /** Default wheel prizes: created once on an empty table. Admin edits/deletions are never reverted at boot. */
 async function ensureWheel() {
   const MARK = 'seed.wheel.v1';
@@ -227,14 +207,13 @@ async function seedCoreData() {
   await remediateDefaultAdminCredentials();
   await ensureEnvAdmin();   // before the dev admins: an env admin that reuses a dev address keeps the env password
   await ensureDevAdmins();
-  await ensurePackages();
   await ensureWheel();
   await ensureReferralWheel();
   console.log('✔ Seed finished successfully.');
 }
 
 module.exports = {
-  seedCoreData, ensureEnvAdmin, ensureDevAdmins, remediateDefaultAdminCredentials, ensureWheel, ensureReferralWheel, ensurePackages, REFERRAL_WHEEL,
+  seedCoreData, ensureEnvAdmin, ensureDevAdmins, remediateDefaultAdminCredentials, ensureWheel, ensureReferralWheel, REFERRAL_WHEEL,
   isStrongSecret, KNOWN_DEFAULT_PASSWORDS,
 };
 

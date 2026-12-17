@@ -312,6 +312,8 @@ function normalizeReferralConfig(input, previous = {}) {
 /* ================================================================== v1.7: prize types, availability, odds, levels */
 
 const PRIZE_TYPES = ['POINTS', 'BONUS_POINTS', 'VIP_DAYS', 'VIP_DISCOUNT', 'VIP_UPGRADE', 'CUSTOM', 'NOTHING'];
+/** v2.0: kept in PRIZE_TYPES only so old rows keep their type; never drawable, never creatable. */
+const REMOVED_PRIZE_TYPES = ['VIP_DISCOUNT'];
 const LEGACY_TYPES = ['POINTS', 'GIFT', 'NOTHING']; // what apps before 1.7 understand
 const VIP_POLICIES = ['ADD_TO_END', 'EXTEND_CURRENT', 'UPGRADE_PLAN', 'CONVERT_TO_POINTS'];
 const AUDIENCES = ['ALL', 'VIP', 'NON_VIP', 'SELECTED'];
@@ -331,6 +333,8 @@ function prizeType(p) {
  */
 function prizeUnavailableReason(p, ctx) {
   if (!p || p.isActive === false || p.deletedAt) return 'INACTIVE';
+  // v2.0: VIP discounts were removed with every purchase (old rows stay for history but can never be won)
+  if (REMOVED_PRIZE_TYPES.includes(prizeType(p))) return 'INACTIVE';
   if (positiveWeight(p) === 0) return 'NO_CHANCE';
   const now = ctx.nowMs;
   const start = toMs(p.startsAt); const end = toMs(p.endsAt);
@@ -469,7 +473,7 @@ module.exports = {
   normalizeReferralConfig, SCHEDULE_TYPES, DEFAULT_TERMS,
   // v1.7
   PRIZE_TYPES, LEGACY_TYPES, VIP_POLICIES, AUDIENCES, POINT_TYPES, VIP_TYPES,
-  prizeType, prizeUnavailableReason, pctToBasisPoints, validateOdds,
+  prizeType, prizeUnavailableReason, REMOVED_PRIZE_TYPES, pctToBasisPoints, validateOdds,
   normalizeParticipation, participationChanged, referralConversions, positiveWeight,
   cashLikePrizeTerm,
 };

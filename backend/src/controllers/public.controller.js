@@ -1,17 +1,10 @@
-const prisma = require('../config/db');
 const { asyncHandler } = require('../utils/helpers');
 const { getSettings } = require('../services/appSettings.service');
 const vipService = require('../services/vip.service');
 const maintenance = require('../services/maintenance.service');
 
 const clientConfig = asyncHandler(async (_req, res) => {
-  const [settings, packages] = await Promise.all([
-    getSettings(),
-    prisma.pointPackage.findMany({
-      where: { isActive: true },
-      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
-    }),
-  ]);
+  const settings = await getSettings();
 
   const publicAds = { ...settings.ads };
   delete publicAds.excludedUserIds;
@@ -32,7 +25,6 @@ const clientConfig = asyncHandler(async (_req, res) => {
       campaignPricing: settings.campaignPricing,
       campaignRewards: settings.campaignRewards,
       campaignRules: settings.campaignRules,
-      payments: settings.payments,
       features: settings.features,
       // v1.6 — everything below is decided by the admin panel (no value is fixed inside the app)
       updates: settings.updates,
@@ -40,15 +32,9 @@ const clientConfig = asyncHandler(async (_req, res) => {
       referralProgram: { perQualifiedEnabled: settings.referralProgram.perQualifiedEnabled, referralBonusPoints: settings.referralProgram.perQualifiedEnabled === false ? 0 : Number(settings.rewards.referralBonusPoints || 0), milestonesEnabled: settings.referralProgram.milestonesEnabled, milestones: settings.referralProgram.milestonesEnabled ? settings.referralProgram.milestones : [] },
       vip: {
         enabled: settings.vipPro.enabled !== false,
-        currency: settings.vipPro.currency || 'USD',
         plans: (settings.vipPro.plans || []).filter((p) => p.enabled !== false).map(vipService.publicPlan),
         rewards: settings.vipPro.rewards,
       },
-      packages: packages.map((item) => ({
-        ...item,
-        points: item.points.toString(),
-        bonusPoints: item.bonusPoints.toString(),
-      })),
     },
   });
 });

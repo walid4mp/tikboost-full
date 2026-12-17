@@ -1,104 +1,48 @@
-const prisma = require('../config/db');
+/**
+ * VIP (v2.0): a FREE status — won on the wheels or granted by the TIKBOZ team. There are no prices, no purchases,
+ * no subscriptions to pay and no discounts. Old subscription rows stay in the database as history only.
+ */
 const { AppError } = require('../utils/errors');
 const { asyncHandler } = require('../utils/helpers');
 const { getSettings, updateSettings } = require('../services/appSettings.service');
-const { notify, notifyAdmins } = require('../services/notifications.service');
+const { notify } = require('../services/notifications.service');
 const vipService = require('../services/vip.service');
-const R = require('../services/wheelRewards.service');
-
-/** Active VIP discounts won on the wheels (+ the Google Play product to use for each plan, when the admin mapped one). */
-async function activeDiscounts(userId, settings) {
-  const now = new Date();
-  const rows = await prisma.wheelReward.findMany({ where: { userId, prizeType: 'VIP_DISCOUNT', status: 'ACTIVE' }, orderBy: { createdAt: 'desc' }, take: 20 });
-  const plans = (settings.vipPro?.plans || []).filter((p) => p.enabled !== false);
-  return rows.filter((r) => R.effectiveStatus(r, now) === 'ACTIVE').map((r) => ({
-    id: r.id, discountPct: r.discountPct, planKey: r.vipPlanKey || null, label: r.label, expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
-    plans: plans.filter((p) => !r.vipPlanKey || p.key === r.vipPlanKey).map((p) => ({
-      key: p.key, priceCents: p.priceCents, discountedPriceCents: R.discountedPrice(p.priceCents, r.discountPct),
-      playProductId: (p.discountProducts && p.discountProducts[String(r.discountPct)]) || null,
-    })),
-  }));
-}
 
 const status = asyncHandler(async (req, res) => {
   const settings = await getSettings();
-  const now = new Date();
-  const st = await vipService.statusFor(req.user, settings, now);
-  const latest = await prisma.vipSubscription.findFirst({ where: { userId: req.user.id }, orderBy: { createdAt: 'desc' } });
-  const plans = (settings.vipPro?.plans || []).filter((p) => p.enabled !== false).map((p) => ({ ...vipService.publicPlan(p), price: p.priceCents / 100 }));
+  const st = await vipService.statusFor(req.user, settings, new Date());
+  const plans = (settings.vipPro?.plans || []).filter((p) => p.enabled !== false).map((p) => vipService.publicPlan(p));
   res.json({
     success: true,
     vip: st,
-    discounts: await activeDiscounts(req.user.id, settings),
-    // v1.5 shape kept for older app versions
+    // v1.5 shape kept for older app versions (nothing to buy any more)
     vipPro: {
-      enabled: st.enabled, active: st.active, until: st.until, priceCents: settings.vipPro?.monthlyPriceCents ?? 1000, currency: settings.vipPro?.currency ?? 'USD',
+      enabled: st.enabled, active: st.active, until: st.until,
       bonusPerTask: settings.taskBonus?.points ?? settings.vipPro?.bonusPerTask ?? 0, priorityBoost: settings.vipPro?.priorityBoost !== false, plans,
-      manualPaymentAllowed: false, // v1.8: Google Play only
-      latestRequest: latest ? { id: latest.id, status: latest.status, planKey: latest.planKey, createdAt: latest.createdAt, expiresAt: latest.expiresAt } : null,
+      purchasable: false,
     },
   });
 });
 
-// v1.8: POST /vip/subscribe (manual payment) was removed — VIP is bought with Google Play only
-// (/api/billing/google-play/verify). Old PENDING requests can still be approved / rejected by an admin below.
-
-const listAdmin = asyncHandler(async (_req, res) => {
-  const rows = await prisma.vipSubscription.findMany({ orderBy: { createdAt: 'desc' }, take: 100, include: { user: { select: { id: true, name: true, email: true, vipProUntil: true } } } });
-  res.json({ success: true, items: rows.map((row) => {
-    const { notes: _notes, tokenEnc: _tokenEnc, ...safeRow } = row;
-    return {
-    ...safeRow,
-    transactionId: row.reference || null,
-    hasReceipt: (() => { try { return !!(row.notes && JSON.parse(row.notes).receiptImageData); } catch (_) { return false; } })(),
-  };
-  }) });
-});
-
-const receiptAdmin = asyncHandler(async (req, res) => {
-  const row = await prisma.vipSubscription.findUnique({ where: { id: req.params.id }, select: { notes: true, reference: true } });
-  if (!row) throw new AppError('VIP subscription not found', 404);
-  let receipt = null;
-  try { receipt = row.notes ? JSON.parse(row.notes).receiptImageData || null : null; } catch (_) {}
-  if (!receipt) throw new AppError('Receipt not found', 404);
-  res.json({ success: true, transactionId: row.reference, receiptImageData: receipt });
-});
-
-const actionAdmin = asyncHandler(async (req, res) => {
-  const row = await prisma.vipSubscription.findUnique({ where: { id: req.params.id } });
-  if (!row) throw new AppError('VIP subscription not found', 404);
-  const decision = String(req.body?.decision || '').toUpperCase();
-  if (!['APPROVED', 'REJECTED'].includes(decision)) throw new AppError('Invalid decision', 400);
-  if (decision === 'REJECTED') {
-    // only a PENDING request can be rejected (an active subscription is cancelled from "VIP subscribers")
-    const moved = await prisma.vipSubscription.updateMany({ where: { id: row.id, status: 'PENDING' }, data: { status: 'REJECTED', actorId: req.user.id } });
-    if (moved.count !== 1) throw new AppError('هذا الطلب تمت معالجته مسبقاً', 409, 'VIP_ALREADY_PROCESSED');
-    await R.settleDiscountForSubscription(prisma, row.id, false); // a reserved wheel discount becomes usable again
-    await prisma.adminLog.create({ data: { actorId: req.user.id, action: 'VIP_REQUEST_REJECT', target: row.userId, details: { subscriptionId: row.id }, ip: req.user.lastIp || '' } });
-    await notify(row.userId, 'VIP PRO', 'تم رفض طلب VIP PRO. تواصل مع الدعم إذا كان هناك خطأ.', 'warning');
-    return res.json({ success: true, item: await prisma.vipSubscription.findUnique({ where: { id: row.id } }) });
-  }
-  // v1.9: a paid VIP comes only from Google Play (verified by the server); an old manual request cannot be approved
-  throw new AppError('طرق الدفع القديمة أُزيلت: لا يمكن اعتماد طلب VIP يدوي. استخدم «منح VIP» المسجّل إن لزم التعويض.', 410, 'PAYMENT_METHOD_REMOVED');
-});
-
+/** POST /api/admin/vip/grant — the team grants VIP for free (compensation, contest, gift). */
 const grantAdmin = asyncHandler(async (req, res) => {
   const userId = String(req.body?.userId || '');
   if (!userId) throw new AppError('userId required', 400);
   const out = await vipService.grant({
     userId, planKey: req.body?.planKey || null, days: Math.max(1, Math.min(3650, Number(req.body?.durationDays || 30))),
-    kind: 'ADMIN_GRANT', priceCents: Math.max(0, Number(req.body?.priceCents || 0)), currency: req.body?.currency, note: req.body?.note, actor: req.user,
+    kind: 'ADMIN_GRANT', note: req.body?.note, actor: req.user,
   });
   const expires = out.user.vipProUntil;
-  await notify(userId, '👑 تم منحك VIP PRO', `تم تفعيل VIP PRO حتى ${new Date(expires).toISOString().slice(0, 10)}.`, 'success', { event: 'VIP_GRANTED' });
+  await notify(userId, '👑 تم منحك VIP', `تم تفعيل VIP مجاناً حتى ${new Date(expires).toISOString().slice(0, 10)}.`, 'success', { event: 'VIP_GRANTED' });
   res.status(201).json({ success: true, item: out.subscription, user: { id: out.user.id, name: out.user.name, email: out.user.email, vipProUntil: expires }, expiresAt: expires });
 });
 
+/** PUT /api/admin/vip/plans — VIP levels (name, duration, perks). No price: VIP cannot be bought. */
 const savePlans = asyncHandler(async (req, res) => {
   const plans = Array.isArray(req.body?.plans) ? req.body.plans : [];
-  if (!plans.length) throw new AppError('أضف باقة VIP واحدة على الأقل.', 400);
+  if (!plans.length) throw new AppError('أضف مستوى VIP واحداً على الأقل.', 400);
   const settings = await updateSettings({ vipPro: { plans } });
-  res.json({ success:true, plans:settings.vipPro.plans });
+  res.json({ success: true, plans: settings.vipPro.plans });
 });
 
 /** POST /api/vip/rewards/claim { kind: DAILY | LOGIN } — VIP daily / login reward (once per day each). */
@@ -107,4 +51,4 @@ const claimReward = asyncHandler(async (req, res) => {
   res.json({ success: true, ...r });
 });
 
-module.exports = { status, listAdmin, receiptAdmin, actionAdmin, grantAdmin, savePlans, claimReward };
+module.exports = { status, grantAdmin, savePlans, claimReward };

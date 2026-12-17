@@ -9,7 +9,7 @@
  *    app receives it; a repeated request id replays the stored result.
  *  - VIP prizes activate a REAL subscription (User.vipProUntil + VipSubscription history), so every server-side perk
  *    and the badge follow automatically. The admin chooses what happens when the winner is already VIP.
- *  - A VIP discount is a coupon (ACTIVE until used / expired). A custom gift waits for the admin (PENDING).
+ *  - A custom gift waits for the admin (PENDING). (v2.0: VIP discounts were removed with every purchase.)
  *  - Participations (spins) granted by an admin or earned from referral levels live in WheelSpinCredit.
  */
 const crypto = require('crypto');
@@ -303,10 +303,7 @@ async function deliverInTx(tx, { wheel, userId, prize, spinId = null, settings, 
     });
     return row;
   }
-  if (type === 'VIP_DISCOUNT') {
-    const days = Math.max(1, Math.min(365, Math.floor(Number(prize.rewardValidDays) || 30)));
-    return tx.wheelReward.create({ data: { ...base, status: 'ACTIVE', expiresAt: new Date(now.getTime() + days * DAY) } });
-  }
+  if (type === 'VIP_DISCOUNT') throw new AppError('جوائز الخصم أُزيلت.', 410, 'PRIZE_DISCOUNT_REMOVED'); // v2.0 (never drawn)
   // CUSTOM: an admin delivers it (and marks it delivered from "الفائزون")
   const validDays = prize.rewardValidDays ? Math.max(1, Math.min(365, Math.floor(Number(prize.rewardValidDays)))) : null;
   return tx.wheelReward.create({ data: { ...base, status: 'PENDING', expiresAt: validDays ? new Date(now.getTime() + validDays * DAY) : null } });
@@ -315,7 +312,8 @@ async function deliverInTx(tx, { wheel, userId, prize, spinId = null, settings, 
 /* ------------------------------------------------------------------ views */
 
 function effectiveStatus(r, now = new Date()) {
-  if ((r.status === 'ACTIVE' || r.status === 'PENDING') && r.expiresAt && new Date(r.expiresAt) <= now && r.prizeType === 'VIP_DISCOUNT') return 'EXPIRED';
+  // v2.0: nothing is sold any more, so an old VIP discount can never be used: it reads as expired
+  if (r.prizeType === 'VIP_DISCOUNT' && ['ACTIVE', 'PENDING', 'RESERVED'].includes(r.status)) return 'EXPIRED';
   return r.status;
 }
 
@@ -372,36 +370,10 @@ async function notifyReward(reward) {
     if (t === 'VIP_DAYS' || t === 'VIP_UPGRADE') {
       if (reward.status === 'CONVERTED') { title = '🎁 جائزتك تحوّلت إلى نقاط'; body = `أُضيفت ${reward.points} نقطة إلى رصيدك.`; }
       else { title = '👑 مبروك! تم تفعيل VIP'; body = `${reward.label} — نشط حتى ${reward.vipUntilAfter ? new Date(reward.vipUntilAfter).toISOString().slice(0, 10) : ''}`; }
-    } else if (t === 'VIP_DISCOUNT') { title = '🏷️ ربحت خصماً على VIP'; body = `خصم ${reward.discountPct}% صالح حتى ${reward.expiresAt ? new Date(reward.expiresAt).toISOString().slice(0, 10) : ''}. تجده في «جوائزي».`; }
-    else if (t === 'CUSTOM') { title = '🎁 ربحت هدية'; body = `${reward.label} — سيفعّلها فريق TIKBOZ في حسابك داخل التطبيق. تجدها في «جوائزي».`; }
+    } else if (t === 'CUSTOM') { title = '🎁 ربحت هدية'; body = `${reward.label} — سيفعّلها فريق TIKBOZ في حسابك داخل التطبيق. تجدها في «جوائزي».`; }
     else { title = '🎉 مبروك!'; body = `ربحت ${reward.points} نقطة من ${WHEELS[reward.wheel] ? WHEELS[reward.wheel].label : 'العجلة'}.`; }
     await notify(reward.userId, title, body, 'reward', { event: 'WHEEL_REWARD', rewardId: reward.id, wheel: reward.wheel, type: t });
   } catch (e) { console.warn('[wheel] reward notification failed:', e.message); }
-}
-
-/* ------------------------------------------------------------------ VIP discount coupons */
-
-/** Reserves an ACTIVE discount of this user for a VIP request (same transaction that creates the request). */
-async function reserveDiscountInTx(tx, { userId, rewardId, planKey, subscriptionId, now = new Date() }) {
-  await tx.$queryRaw`SELECT "id" FROM "WheelReward" WHERE "id" = ${rewardId} FOR UPDATE`;
-  const r = await tx.wheelReward.findUnique({ where: { id: rewardId } });
-  if (!r || r.userId !== userId || r.prizeType !== 'VIP_DISCOUNT') throw new AppError('الخصم غير موجود.', 404, 'DISCOUNT_NOT_FOUND');
-  if (effectiveStatus(r, now) !== 'ACTIVE') throw new AppError('هذا الخصم مستخدم أو منتهي الصلاحية.', 409, 'DISCOUNT_NOT_ACTIVE');
-  if (r.vipPlanKey && planKey && r.vipPlanKey !== planKey) throw new AppError('هذا الخصم خاص بباقة VIP أخرى.', 400, 'DISCOUNT_WRONG_PLAN');
-  const moved = await tx.wheelReward.updateMany({ where: { id: rewardId, status: 'ACTIVE' }, data: { status: 'RESERVED', usedRef: subscriptionId } });
-  if (moved.count !== 1) throw new AppError('هذا الخصم مستخدم أو منتهي الصلاحية.', 409, 'DISCOUNT_NOT_ACTIVE');
-  return r;
-}
-
-/** After the admin decided a VIP request: the reserved discount becomes USED (approved) or ACTIVE again (rejected). */
-async function settleDiscountForSubscription(client, subscriptionId, approved, now = new Date()) {
-  if (approved) return client.wheelReward.updateMany({ where: { usedRef: subscriptionId, status: 'RESERVED' }, data: { status: 'USED', usedAt: now } });
-  return client.wheelReward.updateMany({ where: { usedRef: subscriptionId, status: 'RESERVED' }, data: { status: 'ACTIVE', usedRef: null } });
-}
-
-function discountedPrice(priceCents, pct) {
-  const p = Math.max(0, Math.min(90, Math.floor(Number(pct) || 0)));
-  return Math.max(0, Math.round(Number(priceCents) * (100 - p) / 100));
 }
 
 async function sweepExpiredRewards(now = new Date()) {
@@ -415,5 +387,5 @@ module.exports = {
   loadPrizes, publicPrize, availableFor, segmentsView, drawInTx, lockPrize,
   creditBalance, useCreditInTx, grantCreditsInTx, creditValid,
   deliverInTx, deliverVipInTx, rewardView, effectiveStatus, myRewards, notifyReward,
-  reserveDiscountInTx, settleDiscountForSubscription, discountedPrice, sweepExpiredRewards, lowestPlanKey,
+  sweepExpiredRewards, lowestPlanKey,
 };

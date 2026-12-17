@@ -3,9 +3,6 @@ const { authRequired, requireRole } = require('../middleware/auth');
 const { requireAdminPermission: P, requireSuperAdmin } = require('../middleware/adminPermissions');
 const ctrl = require('../controllers/admin.controller');
 const v16 = require('../controllers/adminV16.controller');
-const packageCtrl = require('../controllers/package.controller');
-const offerCtrl = require('../controllers/offer.controller');
-const purchaseCtrl = require('../controllers/purchase.controller');
 const vipCtrl = require('../controllers/vip.controller');
 const tools = require('../controllers/adminTools.controller');
 
@@ -27,11 +24,6 @@ r.put('/users/:id/role', requireSuperAdmin, ctrl.updateRole);
 
 r.get('/campaigns', P('campaigns'), ctrl.listCampaigns);
 r.post('/campaigns/:id/action', P('campaigns'), ctrl.campaignAction);
-
-r.get('/purchases', P(['purchases', 'payments']), ctrl.listPurchases);
-r.get('/purchases/:id/receipt', P(['purchases', 'payments']), purchaseCtrl.purchaseReceipt);
-r.post('/purchases/:id/approve', P(['purchases', 'payments']), ctrl.approvePurchase);
-r.post('/purchases/:id/reject', P(['purchases', 'payments']), ctrl.rejectPurchase);
 
 r.get('/reports', P('reports'), ctrl.listReports);
 r.post('/reports/:id/resolve', P('reports'), ctrl.resolveReport);
@@ -55,8 +47,6 @@ r.get('/settings/app', P('settings'), ctrl.getAppSettings);
 r.put('/settings/app', P('settings'), ctrl.updateAppSettings);
 r.get('/settings/pricing', P('settings'), ctrl.getPricingSettings);
 r.put('/settings/pricing', P('settings'), ctrl.updatePricingSettings);
-r.get('/settings/payments', P(['payments', 'purchases']), ctrl.getPaymentSettings);
-r.put('/settings/payments', P('payments'), ctrl.updatePaymentSettings);
 r.get('/settings/rewards', P('rewards'), ctrl.getRewardSettings);
 r.put('/settings/rewards', P('rewards'), ctrl.updateRewardSettings);
 r.get('/settings/ads', P('ads'), ctrl.getAdSettings);
@@ -101,21 +91,14 @@ r.get('/referrals/adjustments', P('referrals'), v16.referralAdjustments);
 r.get('/referrals/program', P('referrals'), v16.getReferralProgram);
 r.put('/referrals/program', P('referrals'), v16.putReferralProgram);
 
-// packages / wheel prizes / wheels
-r.get('/packages', P('packages'), packageCtrl.listAdmin);
-r.post('/packages', P('packages'), packageCtrl.createAdmin);
-r.put('/packages/:id', P('packages'), packageCtrl.updateAdmin);
-r.delete('/packages/:id', P('packages'), packageCtrl.deleteAdmin);
+// wheel prizes / wheels
 r.get('/wheel/prizes', P('rewards'), ctrl.listWheelPrizes);
 r.post('/wheel/prizes', P('rewards'), ctrl.createWheelPrize);
 r.put('/wheel/prizes/:id', P('rewards'), ctrl.updateWheelPrize);
 r.delete('/wheel/prizes/:id', P('rewards'), ctrl.deleteWheelPrize);
 r.use('/wheels', P('wheels'), require('./wheelAdmin.routes'));
 
-// VIP
-r.get('/vip/subscriptions', P('vip'), vipCtrl.listAdmin);
-r.get('/vip/subscriptions/:id/receipt', P('vip'), vipCtrl.receiptAdmin);
-r.post('/vip/subscriptions/:id/action', P('vip'), vipCtrl.actionAdmin);
+// VIP (v2.0: free only — granted by the team or won on the wheels; no plans with prices, no payments)
 r.post('/vip/grant', P('vip'), vipCtrl.grantAdmin);
 r.put('/vip/plans', P('vip'), vipCtrl.savePlans);
 r.get('/vip/settings', P('vip'), v16.getVipSettings);
@@ -124,26 +107,7 @@ r.get('/vip/subscribers', P('vip'), v16.vipSubscribers);
 r.get('/vip/users/:id', P('vip'), v16.vipUser);
 r.post('/vip/users/:id/action', P('vip'), v16.vipAction);
 
-// payments
-r.get('/payments/methods', P(['payments', 'purchases']), v16.getPaymentMethods);
-r.put('/payments/methods', P('payments'), v16.putPaymentMethods);
-r.get('/payments/transactions', P(['payments', 'purchases']), v16.paymentTransactions);
-r.post('/payments/transactions/:id/action', P('payments'), v16.paymentAction);
-r.get('/payments/events', P('payments'), v16.paymentEvents);
-// v1.9: Google Play catalog state, re-read of a subscription, sweep (subscriptions due + refunds)
-r.get('/payments/play-catalog', P(['payments', 'purchases']), v16.playCatalogStatus);
-r.post('/payments/play-catalog/refresh', P('payments'), v16.playCatalogStatus);
-r.post('/payments/play-subscriptions/:id/sync', P(['payments', 'vip']), v16.playSubscriptionSync);
-r.get('/payments/play-permissions', P('payments'), v16.playPermissions);
-r.post('/payments/play-sweep', P('payments'), v16.playSweep);
-
-r.get('/offers', P('offers'), offerCtrl.listAdmin);
-r.post('/offers', P('offers'), offerCtrl.createAdmin);
-r.put('/offers/:id', P('offers'), offerCtrl.updateAdmin);
-r.delete('/offers/:id', P('offers'), offerCtrl.deleteAdmin);
-
 r.get('/stats', P('dashboard'), ctrl.stats);
-r.post('/stats/recalculate-revenue', P('dashboard'), ctrl.recalculateRevenue);
 r.get('/stats/top-users', P('dashboard'), ctrl.topUsers);
 r.get('/stats/chart', P('dashboard'), ctrl.chart);
 

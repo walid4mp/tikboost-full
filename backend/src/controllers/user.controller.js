@@ -129,35 +129,6 @@ const pointHistory = asyncHandler(async (req, res) => {
 });
 
 
-const purchaseHistory = asyncHandler(async (req, res) => {
-  const rows = await prisma.purchase.findMany({
-    where: { userId: req.user.id },
-    orderBy: { createdAt: 'desc' },
-    take: 100,
-    include: { package: { select: { name: true, points: true, bonusPoints: true } } },
-  });
-  const items = rows.map((purchase) => {
-    let meta = {};
-    try { meta = purchase.notes ? JSON.parse(purchase.notes) : {}; } catch (_) {}
-    return {
-      id: purchase.id,
-      packageName: purchase.package?.name || meta.offerTitle || 'شراء نقاط',
-      pointsGiven: purchase.pointsGiven.toString(),
-      priceCents: purchase.priceCents,
-      currency: purchase.currency,
-      method: purchase.method,
-      paymentMethod: meta.paymentMethod || { key: purchase.method, label: purchase.method },
-      reference: purchase.reference,
-      status: purchase.status,
-      reason: meta.reason || null,
-      hasReceipt: !!meta.receiptImageData,
-      createdAt: purchase.createdAt,
-      approvedAt: purchase.approvedAt,
-    };
-  });
-  res.json({ success: true, items });
-});
-
 const getAdConfig = asyncHandler(async (req, res) => {
   const { getSettings } = require('../services/appSettings.service');
   const settings = await getSettings();
@@ -212,6 +183,5 @@ module.exports = {
   completeProfile,
   pointHistory,
   activityStats,
-  purchaseHistory,
   getAdConfig,
 };

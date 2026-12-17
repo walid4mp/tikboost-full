@@ -14,7 +14,6 @@ const rw = require('../src/services/referralWheel.service');
 const vip = require('../src/services/vip.service');
 const adminV17 = require('../src/controllers/wheelAdminV17.controller');
 const vipCtrl = require('../src/controllers/vip.controller');
-const packageCtrl = require('../src/controllers/package.controller');
 const { updateSettings } = require('../src/services/appSettings.service');
 
 const rows = (m) => T.fake._state()[m];
@@ -163,30 +162,34 @@ test('VIP policies: convert to points when chosen; upgrade moves to the next pla
   assert.equal(fresh(u.id).vipPlanKey, 'vip_pro_monthly', 'vip_monthly -> vip_pro_monthly (next level, not a longer period)');
 });
 
-test('test 9: a VIP discount win is a coupon shown with its discounted price; it is used only by a verified Google Play subscription', async () => {
+test('v2.0: an old VIP discount prize can never be won and an old coupon reads as expired (TIKBOZ sells nothing)', async () => {
   await enableLucky({ dailySpinsLimit: 5 });
-  await onlyLucky({ label: 'خصم 20%', type: 'VIP_DISCOUNT', discountPct: 20, rewardValidDays: 30, isOffer: true });
+  // a row created before v2.0 (stored directly: the admin can no longer create one)
+  await T.fake.wheelPrize.deleteMany({});
+  await luckyPrize({ label: 'خصم 20%', type: 'VIP_DISCOUNT', discountPct: 20, rewardValidDays: 30, weight: 5000 });
+  await luckyPrize({ label: '10 نقاط', type: 'POINTS', points: 10n, weight: 5000 });
+  assert.equal(E.prizeUnavailableReason({ type: 'VIP_DISCOUNT', isActive: true, weight: 100 }, { nowMs: Date.now(), isVip: false }), 'INACTIVE');
   const u = await user();
-  const s = await lucky.spin(u.id, { requestId: rid(), features: V2 });
-  assert.equal(s.reward.type, 'VIP_DISCOUNT'); assert.equal(s.reward.status, 'ACTIVE'); assert.equal(s.reward.discountPct, 20);
-  const st = await call(vipCtrl.status, { user: fresh(u.id), method: 'GET' });
-  assert.equal(st.body.discounts.length, 1);
-  const plan = st.body.discounts[0].plans.find((p) => p.key === 'vip_monthly');
-  assert.equal(plan.discountedPriceCents, Math.round(plan.priceCents * 0.8));
-  assert.equal(plan.playProductId, null, 'no discounted Play product mapped yet -> the app shows it as not available');
-  assert.equal(rows('wheelReward')[0].status, 'ACTIVE', 'looking at the coupon does not use it');
-  // the coupon's Google Play purchase (+ USED once) is covered by W9 on PostgreSQL with the fake Play API
+  for (let i = 0; i < 5; i += 1) {
+    const s = await lucky.spin(u.id, { requestId: rid(), features: V2 }); // eslint-disable-line no-await-in-loop
+    assert.notEqual(s.reward && s.reward.type, 'VIP_DISCOUNT');
+  }
+  assert.equal(R.effectiveStatus({ prizeType: 'VIP_DISCOUNT', status: 'ACTIVE', expiresAt: new Date(Date.now() + 30 * DAY) }), 'EXPIRED');
+  const settings = await require('../src/services/appSettings.service').getSettings();
+  await assert.rejects(adminV17._buildPrize({ label: 'خصم', type: 'VIP_DISCOUNT', discountPct: 20, weight: 10, color: '#123456' }, null, settings), (e) => e.statusCode === 410 && e.code === 'PRIZE_DISCOUNT_REMOVED');
 });
 
-test('v1.8: every manual purchase endpoint is gone (410), from any channel', async () => {
+test('v2.0: every purchase / subscription / payment endpoint is gone (410) and VIP is free', async () => {
   const u = await user();
-  const billing = require('../src/controllers/billing.controller');
-  for (const channel of ['play', 'direct']) {
-    const r = await call(billing.removed, { user: u, body: { method: 'baridimob', transactionId: 'X1' }, headers: { 'X-TIKBOZ-Channel': channel } });
-    assert.equal(r.status, 410); assert.equal(r.body.code, 'PAYMENT_METHOD_REMOVED');
+  const gone = require('../src/utils/paymentsRemoved');
+  for (const path of ['/api/packages', '/api/packages/x/buy', '/api/payments/paypal/webhook', '/api/billing/google-play/verify', '/api/offers', '/api/vip/subscribe', '/api/vip/google-play', '/api/user/purchases']) {
+    assert.equal(gone.isRemovedPath(path), true, path);
   }
-  assert.equal(typeof packageCtrl.purchase, 'undefined');
+  for (const path of ['/api/vip/status', '/api/wheel', '/api/user/me', '/api/odds']) assert.equal(gone.isRemovedPath(path), false, path);
   assert.equal(typeof vipCtrl.subscribe, 'undefined');
+  const st = await call(vipCtrl.status, { user: fresh(u.id), method: 'GET' });
+  assert.equal(st.body.vipPro.purchasable, false);
+  assert.equal(JSON.stringify(st.body).match(/priceCents|productId|discount/), null, 'no price, product or discount is sent');
   assert.equal(rows('purchase').length, 0); assert.equal(rows('vipSubscription').length, 0);
 });
 
@@ -352,7 +355,10 @@ test('admin individual control: VIP grant needs the vip permission; custom gift 
   assert.ok(rows('adminLog').some((l) => l.action === 'WHEEL_REWARD_REVOKE_POINTS' && l.details.reason === 'منح بالخطأ'));
 });
 
-test('settings: a VIP plan can map a discount % to a Google Play product', async () => {
-  const s = await updateSettings({ vipPro: { plans: [{ key: 'vip_monthly', name: 'VIP', priceCents: 1000, durationDays: 30, enabled: true, discountProducts: { 20: 'vip_monthly_off20', 99: 'bad', 50: 'BAD ID' } }] } });
-  assert.deepEqual(s.vipPro.plans[0].discountProducts, { 20: 'vip_monthly_off20' });
+test('settings (v2.0): a VIP plan keeps no price, product id or discount product (old stored values are dropped)', async () => {
+  const s = await updateSettings({ vipPro: { currency: 'USD', monthlyPriceCents: 1000, plans: [{ key: 'vip_monthly', productId: 'vip_monthly', name: 'VIP', priceCents: 1000, durationDays: 30, enabled: true, discountPct: 20, offerEndsAt: '2030-01-01', discountProducts: { 20: 'vip_monthly_off20' } }] } });
+  const plan = s.vipPro.plans.find((p) => p.key === 'vip_monthly');
+  for (const k of ['priceCents', 'productId', 'discountPct', 'offerEndsAt', 'discountProducts']) assert.equal(plan[k], undefined, k);
+  assert.equal(s.vipPro.currency, undefined); assert.equal(s.vipPro.monthlyPriceCents, undefined); assert.equal(s.payments, undefined);
+  assert.equal(plan.durationDays, 30);
 });

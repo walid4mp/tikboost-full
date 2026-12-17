@@ -31,10 +31,9 @@ function isActive(user, now = new Date()) {
 function publicPlan(p) {
   if (!p) return null;
   return {
-    key: p.key, name: p.name, priceCents: p.priceCents, durationDays: p.durationDays, bonusPerTask: p.bonusPerTask,
-    period: p.period, perks: p.perks || [], icon: p.icon || '👑', color: p.color || '#F5B300', badge: p.badge || '',
-    discountPct: p.discountPct || 0, offerEndsAt: p.offerEndsAt || null, description: p.description || '',
-    productId: p.productId || p.key, enabled: p.enabled !== false, sortOrder: p.sortOrder,
+    key: p.key, name: p.name, durationDays: p.durationDays, bonusPerTask: p.bonusPerTask,
+    perks: p.perks || [], icon: p.icon || '👑', color: p.color || '#F5B300', badge: p.badge || '',
+    description: p.description || '', enabled: p.enabled !== false, sortOrder: p.sortOrder,
   };
 }
 
@@ -49,25 +48,18 @@ async function statusFor(user, settings = null, now = new Date()) {
     const rows = await prisma.vipRewardClaim.findMany({ where: { userId: user.id, dayKey: startOfUtcDay(now) }, select: { kind: true } });
     claimedToday = rows.map((x) => x.kind);
   }
-  // v1.8: where the VIP that covers today comes from — a free (reward) VIP must never be asked to pay
-  let source = null; let autoRenewing = null; let paidUntil = null;
+  // where the VIP that covers today comes from (v2.0: always free — a wheel prize, a team grant or older history)
+  let source = null;
   if (active) {
-    const rows = await prisma.vipSubscription.findMany({ where: { userId: user.id, status: 'ACTIVE', expiresAt: { gt: now } }, select: { source: true, method: true, startsAt: true, expiresAt: true, autoRenewing: true }, take: 50 });
-    const isPlay = (r) => r.source === 'PLAY' || r.method === 'google_play';
-    const play = rows.filter(isPlay).sort((a, b) => b.expiresAt - a.expiresAt)[0];
-    const cover = play && (!play.startsAt || play.startsAt <= now) ? play : rows.find((r) => !r.startsAt || r.startsAt <= now);
-    source = cover ? (isPlay(cover) ? 'PLAY' : (cover.source || 'ADMIN')) : 'LEGACY';
-    if (play) { autoRenewing = play.autoRenewing; paidUntil = play.expiresAt.toISOString(); }
+    const rows = await prisma.vipSubscription.findMany({ where: { userId: user.id, status: 'ACTIVE', expiresAt: { gt: now } }, select: { source: true, startsAt: true }, take: 50 });
+    const cover = rows.find((r) => !r.startsAt || r.startsAt <= now);
+    source = cover ? (cover.source || 'ADMIN') : 'LEGACY';
   }
   return {
     enabled: settings.vipPro?.enabled !== false,
     active,
     source,
-    paid: source === 'PLAY',
-    autoRenewing,
-    paidUntil,
-    // the app shows the Google Play subscribe buttons only when this is true
-    canPurchase: settings.vipPro?.enabled !== false && !active,
+    free: true, // v2.0: VIP cannot be bought
     until: active ? new Date(user.vipProUntil).toISOString() : null,
     daysLeft: active ? Math.max(0, Math.ceil((new Date(user.vipProUntil).getTime() - now.getTime()) / DAY)) : 0,
     planKey: active ? (user.vipPlanKey || null) : null,
@@ -89,26 +81,25 @@ async function logAdmin(tx, actor, action, target, details) {
 
 /**
  * Grant / extend / renew / gift VIP.
- * opts: { userId, planKey?, days?, endAt?, startAt?, kind: ADMIN_GRANT|GIFT|EXTENSION|RENEWAL|PAID|PLAY|WHEEL*,
- *         priceCents?, currency?, method?, reference?, note?, actor?, subscriptionId? (approve an existing row) }
+ * opts: { userId, planKey?, days?, endAt?, startAt?, kind: ADMIN_GRANT|GIFT|EXTENSION|RENEWAL|WHEEL*,
+ *         method?, note?, actor? }  (v2.0: VIP is free, nothing is paid)
  * - endAt: explicit end date (admin "set start/end"); otherwise days (or the plan duration) are added to
  *   max(now, current end) so a running subscription is extended, never shortened.
  * grantInTx runs inside the caller's transaction (the wheel delivers VIP atomically with the spin row).
- * v1.8: opts.source records where the subscription comes from (PLAY | LUCKY_WHEEL | REFERRAL_WHEEL | ADMIN |
- * LEGACY_MANUAL), so paid and reward subscriptions are never mixed up in reports.
+ * opts.source records where the VIP period comes from (LUCKY_WHEEL | REFERRAL_WHEEL | ADMIN).
  */
-const SOURCES = ['PLAY', 'LUCKY_WHEEL', 'REFERRAL_WHEEL', 'ADMIN', 'LEGACY_MANUAL', 'LEGACY'];
+// PLAY / LEGACY_MANUAL only describe history rows written before v2.0 (paid VIP no longer exists).
+const SOURCES = ['LUCKY_WHEEL', 'REFERRAL_WHEEL', 'ADMIN', 'LEGACY', 'PLAY', 'LEGACY_MANUAL'];
+const NEW_SOURCES = ['LUCKY_WHEEL', 'REFERRAL_WHEEL', 'ADMIN'];
 function sourceForKind(kind) {
-  if (kind === 'PLAY') return 'PLAY';
-  if (kind.startsWith('WHEEL')) return 'LUCKY_WHEEL';
-  if (kind === 'PAID') return 'LEGACY_MANUAL';
-  return 'ADMIN';
+  return kind.startsWith('WHEEL') ? 'LUCKY_WHEEL' : 'ADMIN';
 }
 
 async function grantInTx(tx, opts, settings) {
   const now = opts.now ? new Date(opts.now) : new Date();
   const kind = String(opts.kind || 'ADMIN_GRANT');
-  const source = SOURCES.includes(opts.source) ? opts.source : sourceForKind(kind);
+  if (['PLAY', 'PAID', 'RENEWAL_PAID'].includes(kind)) throw new AppError('VIP لم يعد قابلاً للشراء.', 410, 'PAYMENTS_REMOVED');
+  const source = NEW_SOURCES.includes(opts.source) ? opts.source : sourceForKind(kind);
   const plan = opts.planKey ? planByKey(settings, opts.planKey) : null;
   if (opts.planKey && !plan) throw new AppError('باقة VIP غير موجودة', 400, 'VIP_PLAN_NOT_FOUND');
 
@@ -132,29 +123,17 @@ async function grantInTx(tx, opts, settings) {
   }
   const durationDays = Math.max(1, Math.round((expiresAt.getTime() - startsAt.getTime()) / DAY));
 
-  let sub;
-  if (opts.subscriptionId) {
-    // approve a PENDING paid request exactly once (a second click cannot extend twice)
-    const moved = await tx.vipSubscription.updateMany({
-      where: { id: opts.subscriptionId, userId: user.id, status: 'PENDING' },
-      data: { status: 'ACTIVE', startsAt, expiresAt, kind, durationDays, source, actorId: opts.actor ? opts.actor.id : null },
-    });
-    if (moved.count !== 1) throw new AppError('هذا الطلب تمت معالجته مسبقاً', 409, 'VIP_ALREADY_PROCESSED');
-    sub = await tx.vipSubscription.findUnique({ where: { id: opts.subscriptionId } });
-  } else {
-    sub = await tx.vipSubscription.create({
-      data: {
-        userId: user.id, status: 'ACTIVE', startsAt, expiresAt, kind, durationDays, source,
-        planKey: plan ? plan.key : (user.vipPlanKey || null),
-        priceCents: Math.max(0, Number(opts.priceCents || 0)),
-        currency: String(opts.currency || settings.vipPro?.currency || 'USD').slice(0, 8),
-        method: String(opts.method || (kind === 'PLAY' ? 'google_play' : 'admin_grant')).slice(0, 40),
-        reference: opts.reference ? String(opts.reference).slice(0, 255) : null,
-        notes: opts.note ? JSON.stringify({ note: String(opts.note).slice(0, 500) }) : null,
-        actorId: opts.actor ? opts.actor.id : null,
-      },
-    });
-  }
+  // v2.0: every VIP period is free (price 0); the row is the history of who granted it and why
+  const sub = await tx.vipSubscription.create({
+    data: {
+      userId: user.id, status: 'ACTIVE', startsAt, expiresAt, kind, durationDays, source,
+      planKey: plan ? plan.key : (user.vipPlanKey || null),
+      priceCents: 0,
+      method: String(opts.method || (kind.startsWith('WHEEL') ? 'wheel' : 'admin_grant')).slice(0, 40),
+      notes: opts.note ? JSON.stringify({ note: String(opts.note).slice(0, 500) }) : null,
+      actorId: opts.actor ? opts.actor.id : null,
+    },
+  });
   const planKey = (plan ? plan.key : null) || sub.planKey || user.vipPlanKey || null;
   const wasActive = isActive(user, now);
   const updated = await tx.user.update({ where: { id: user.id }, data: { vipProUntil: expiresAt, vipPlanKey: planKey } });
@@ -271,11 +250,11 @@ async function listSubscribers({ filter = 'active', q = '', days = 7, page = 1, 
     const rows = await prisma.vipSubscription.findMany({ where: { status: 'SUSPENDED' }, select: { userId: true }, take: 1000 });
     where.id = { in: [...new Set(rows.map((r) => r.userId))] };
   } else where.OR = [{ vipProUntil: { not: null } }];
-  // v1.8: by source of the current VIP — PLAY (paid on Google Play) | REWARD (wheels) | ADMIN | a single source
+  // by source of the current VIP — REWARD (wheels) | ADMIN | a single source
   const src = String(source || '').toUpperCase();
   if (src) {
     const sources = src === 'REWARD' ? ['LUCKY_WHEEL', 'REFERRAL_WHEEL'] : [src];
-    const rows = await prisma.vipSubscription.findMany({ where: { status: 'ACTIVE', expiresAt: { gt: now }, OR: [{ source: { in: sources } }, ...(sources.includes('PLAY') ? [{ method: 'google_play' }] : [])] }, select: { userId: true }, take: 5000 });
+    const rows = await prisma.vipSubscription.findMany({ where: { status: 'ACTIVE', expiresAt: { gt: now }, source: { in: sources } }, select: { userId: true }, take: 5000 });
     const ids = [...new Set(rows.map((r) => r.userId))];
     where.id = where.id && where.id.in ? { in: where.id.in.filter((x) => ids.includes(x)) } : { in: ids };
   }
@@ -288,7 +267,7 @@ async function listSubscribers({ filter = 'active', q = '', days = 7, page = 1, 
     prisma.user.findMany({ where, orderBy: { vipProUntil: filter === 'expired' ? 'desc' : 'asc' }, take, skip, select: { id: true, name: true, email: true, vipProUntil: true, vipPlanKey: true, status: true, points: true } }),
     prisma.user.count({ where }),
   ]);
-  const subRows = items.length ? await prisma.vipSubscription.findMany({ where: { userId: { in: items.map((u) => u.id) } }, orderBy: { createdAt: 'desc' }, select: { userId: true, status: true, source: true, method: true, kind: true, startsAt: true, expiresAt: true, autoRenewing: true, storeState: true, productId: true } }) : [];
+  const subRows = items.length ? await prisma.vipSubscription.findMany({ where: { userId: { in: items.map((u) => u.id) } }, orderBy: { createdAt: 'desc' }, select: { userId: true, status: true, source: true, method: true, kind: true, startsAt: true, expiresAt: true } }) : [];
   const byUser = new Map();
   for (const r of subRows) { if (!byUser.has(r.userId)) byUser.set(r.userId, []); byUser.get(r.userId).push(r); }
   const srcOf = (r) => (r.source || (r.method === 'google_play' ? 'PLAY' : r.kind && r.kind.startsWith('WHEEL') ? 'LUCKY_WHEEL' : r.kind === 'PAID' ? 'LEGACY_MANUAL' : 'ADMIN'));
@@ -297,12 +276,10 @@ async function listSubscribers({ filter = 'active', q = '', days = 7, page = 1, 
     items: items.map((u) => {
       const rows = byUser.get(u.id) || [];
       const covering = rows.find((r) => r.status === 'ACTIVE' && r.expiresAt > now && (!r.startsAt || r.startsAt <= now));
-      const play = rows.find((r) => srcOf(r) === 'PLAY');
       return {
         ...u, points: String(u.points), active: isActive(u, now), daysLeft: isActive(u, now) ? Math.ceil((new Date(u.vipProUntil) - now) / DAY) : 0,
         source: isActive(u, now) ? (covering ? srcOf(covering) : 'LEGACY') : (rows[0] ? srcOf(rows[0]) : null),
         sources: [...new Set(rows.filter((r) => r.status === 'ACTIVE').map(srcOf))],
-        googlePlay: play ? { state: play.storeState, autoRenewing: play.autoRenewing, productId: play.productId, expiresAt: play.expiresAt } : null,
       };
     }),
   };
@@ -342,60 +319,11 @@ async function sweepExpired(now = new Date()) {
   if (ended.length) {
     const { notify } = require('./notifications.service');
     for (const u of ended) {
-      await notify(u.id, '👑 انتهى اشتراك VIP', 'انتهت مدة اشتراك VIP الخاص بك. يمكنك التجديد من المتجر عبر Google Play أو الفوز بأيام VIP من العجلة.', 'info', { event: 'VIP_EXPIRED' }).catch(() => {});
+      await notify(u.id, '👑 انتهت مدة VIP', 'انتهت مدة VIP الخاصة بك. يمكنك الفوز بأيام VIP مجاناً من العجلة.', 'info', { event: 'VIP_EXPIRED' }).catch(() => {});
     }
   }
   return r.count;
 }
 
-/**
- * v1.8 — recomputes User.vipProUntil from the subscription rows after a Google Play change (renewal, cancel,
- * hold, refund/revoke) or any other change made by `mutate(tx)`.
- *  - Google Play rows have fixed periods given by Google (they are never moved).
- *  - Free rows (wheel / admin) that already started keep their end; free rows that start in the future were
- *    stacked after something else and are laid out again, one after the other, after every covering period:
- *    a wheel prize won while a Play subscription runs is never lost when that subscription renews, and starts
- *    right away when it is refunded.
- *  - Coverage that no row explains (VIP given before v1.6 history rows existed) is kept.
- *  - A user suspended by an admin stays suspended (rows are updated, vipProUntil is not given back).
- */
-const SAME_MS = 2000;
-async function relayoutInTx(tx, userId, { now = new Date(), mutate = null } = {}) {
-  await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
-  const user = await tx.user.findUnique({ where: { id: userId } });
-  if (!user) return null;
-  const isPlay = (r) => r.source === 'PLAY' || r.method === 'google_play';
-  const t = (d) => (d ? new Date(d).getTime() : 0);
-  const before = await tx.vipSubscription.findMany({ where: { userId, status: 'ACTIVE' } });
-  const explained = (ms) => before.some((r) => Math.abs(t(r.expiresAt) - ms) <= SAME_MS);
-  let legacyEnd = 0;
-  if (t(user.vipProUntil) > now.getTime() && !explained(t(user.vipProUntil))) legacyEnd = t(user.vipProUntil);
-  for (const r of before) {
-    if (!isPlay(r) && t(r.startsAt) > now.getTime() && !explained(t(r.startsAt))) legacyEnd = Math.max(legacyEnd, t(r.startsAt));
-  }
-  if (mutate) await mutate(tx);
 
-  const rows = await tx.vipSubscription.findMany({ where: { userId, status: 'ACTIVE' }, orderBy: [{ startsAt: 'asc' }, { createdAt: 'asc' }] });
-  let cursor = now.getTime();
-  for (const r of rows) {
-    const started = isPlay(r) || !r.startsAt || t(r.startsAt) <= now.getTime();
-    if (started && t(r.expiresAt) > cursor) cursor = t(r.expiresAt);
-  }
-  if (legacyEnd > cursor) cursor = legacyEnd;
-  for (const r of rows) {
-    if (isPlay(r) || !r.startsAt || t(r.startsAt) <= now.getTime()) continue;
-    const len = Math.max(DAY / 24, t(r.expiresAt) - t(r.startsAt));
-    if (Math.abs(t(r.startsAt) - cursor) > SAME_MS) {
-      await tx.vipSubscription.update({ where: { id: r.id }, data: { startsAt: new Date(cursor), expiresAt: new Date(cursor + len) } });
-    }
-    cursor += len;
-  }
-  const suspended = await tx.vipSubscription.count({ where: { userId, status: 'SUSPENDED', remainingMs: { not: null } } });
-  if (suspended > 0) return user;
-  const covering = rows.find((r) => isPlay(r) && t(r.startsAt) <= now.getTime() && t(r.expiresAt) > now.getTime())
-    || rows.find((r) => (!r.startsAt || t(r.startsAt) <= now.getTime()) && t(r.expiresAt) > now.getTime());
-  const until = cursor > now.getTime() ? new Date(cursor) : (t(user.vipProUntil) > now.getTime() ? now : user.vipProUntil);
-  return tx.user.update({ where: { id: userId }, data: { vipProUntil: until, ...(covering && covering.planKey ? { vipPlanKey: covering.planKey } : {}) } });
-}
-
-module.exports = { SOURCES, relayoutInTx, planByKey, publicPlan, isActive, statusFor, grant, grantInTx, plansByTier, nextHigherPlan, isHigherPlan, suspend, resume, cancel, listSubscribers, claimReward, sweepExpired };
+module.exports = { SOURCES, planByKey, publicPlan, isActive, statusFor, grant, grantInTx, plansByTier, nextHigherPlan, isHigherPlan, suspend, resume, cancel, listSubscribers, claimReward, sweepExpired };

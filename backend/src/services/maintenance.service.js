@@ -22,7 +22,6 @@ const ALWAYS_OPEN = [
   /^\/api\/auth\/(?:login|refresh|logout|me)(?:\/|$)/,
   /^\/health(?:\/|$)/,
   /^\/api\/odds(?:\/|$)/, // v1.10: the published odds stay readable
-  /^\/api\/payments\/[^/]+\/webhook(?:\/|$)/, // provider notifications must never be lost
 ];
 
 // feature -> request paths it covers (PARTIAL mode)
@@ -30,12 +29,10 @@ const FEATURE_PATHS = {
   signup: [/^\/api\/auth\/(?:register|signup|verify-email|resend-verification)/],
   tasks: [/^\/api\/tasks/],
   campaigns: [/^\/api\/campaigns/],
-  purchases: [/^\/api\/packages\/[^/]+\/(?:buy|purchase)/, /^\/api\/packages\/(?:buy|purchase|google-play|paypal)/, /^\/api\/billing\/google-play\/(?:verify|restore)/, /^\/api\/offers\/[^/]+\/buy/, /^\/api\/vip\/(?:subscribe|google-play)/],
   wheel: [/^\/api\/wheel/, /^\/api\/referral-wheel\/spin/],
   rewards: [/^\/api\/rewards/],
   referrals: [/^\/api\/referrals/, /^\/api\/referral-wheel/],
   vip: [/^\/api\/vip/],
-  offers: [/^\/api\/offers/],
 };
 
 let cache = { at: 0, settings: null };

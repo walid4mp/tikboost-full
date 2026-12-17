@@ -182,8 +182,8 @@ test('M6 + M7. a VIP prize activates a real VIP (dates, status, source, notifica
   const reward = await prisma.wheelReward.findFirst({ where: { userId: u.id } });
   assert.equal(reward.status, 'DELIVERED'); assert.equal(reward.vipSubscriptionId, row.id);
   const st = (await api('/api/vip/status', { token, headers: APP })).body.vip;
-  assert.equal(st.active, true); assert.equal(st.source, 'LUCKY_WHEEL'); assert.equal(st.paid, false);
-  assert.equal(st.canPurchase, false, 'not asked to pay while the free VIP runs');
+  assert.equal(st.active, true); assert.equal(st.source, 'LUCKY_WHEEL'); assert.equal(st.free, true);
+  assert.equal(st.canPurchase, undefined, 'v2.0: VIP is never sold');
   assert.ok(await prisma.notification.count({ where: { userId: u.id, OR: [{ title: { contains: 'VIP' } }, { body: { contains: 'VIP' } }] } }) >= 1);
   // M7: four days later VIP is over everywhere, without any job
   const later = new Date(Date.now() + 4 * DAY);

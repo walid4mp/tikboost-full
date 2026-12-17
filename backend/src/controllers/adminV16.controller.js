@@ -1,5 +1,5 @@
 /**
- * TIKBOZ v1.6 admin endpoints: links, maintenance & updates, e-mail, points, referrals, VIP, payments, audit.
+ * TIKBOZ v1.6 admin endpoints: links, maintenance & updates, e-mail, points, referrals, VIP, audit.
  * Permissions are enforced by the router (one explicit permission per route) and, for the sensitive actions,
  * again here.
  */
@@ -14,7 +14,6 @@ const emailLog = require('../services/emailLog.service');
 const pointsAdmin = require('../services/pointsAdmin.service');
 const referralAdmin = require('../services/referralAdmin.service');
 const vip = require('../services/vip.service');
-const payments = require('../services/payments.service');
 const { notify } = require('../services/notifications.service');
 const { checkLink } = require('../utils/linkCheck');
 const { effectivePermissions, hasAdminPermission, ALL_PERMISSIONS } = require('../middleware/adminPermissions');
@@ -325,111 +324,15 @@ const getVipSettings = asyncHandler(async (_req, res) => {
 const putVipSettings = asyncHandler(async (req, res) => {
   const b = req.body || {};
   const patch = { vipPro: {} };
-  for (const k of ['enabled', 'currency', 'priorityBoost', 'rewards', 'plans']) if (b[k] !== undefined) patch.vipPro[k] = b[k];
+  for (const k of ['enabled', 'priorityBoost', 'rewards', 'plans']) if (b[k] !== undefined) patch.vipPro[k] = b[k];
   if (Array.isArray(b.plans) && !b.plans.length) throw new AppError('أضف باقة VIP واحدة على الأقل', 400, 'VIP_PLANS_EMPTY');
   if (Array.isArray(b.plans)) {
     const keys = b.plans.map((p) => String((p && p.key) || ''));
     if (new Set(keys).size !== keys.length) throw new AppError('مفتاح كل باقة يجب أن يكون فريداً', 400, 'VIP_PLAN_DUP');
   }
   const s = await updateSettings(patch);
-  await audit(req.user, 'VIP_SETTINGS_UPDATE', null, { enabled: s.vipPro.enabled, plans: s.vipPro.plans.map((p) => ({ key: p.key, priceCents: p.priceCents, durationDays: p.durationDays, enabled: p.enabled })), rewards: s.vipPro.rewards });
+  await audit(req.user, 'VIP_SETTINGS_UPDATE', null, { enabled: s.vipPro.enabled, plans: s.vipPro.plans.map((p) => ({ key: p.key, durationDays: p.durationDays, enabled: p.enabled })), rewards: s.vipPro.rewards });
   res.json({ success: true, vipPro: s.vipPro });
-});
-
-/* ------------------------------------------------------------------ payments */
-/** v1.8: Google Play Billing is the only payment method — this shows its server configuration (no secrets). */
-const getPaymentMethods = asyncHandler(async (_req, res) => {
-  const s = await getSettings();
-  const env = require('../config/env');
-  const gp = require('../services/googlePlay.service');
-  res.json({
-    success: true,
-    payments: s.payments,
-    providers: {
-      google_play: {
-        configured: gp.isConfigured(), packageName: env.GOOGLE_PLAY_PACKAGE_NAME,
-        rtdn: { configured: Boolean(env.GOOGLE_PLAY_RTDN_AUDIENCE || env.GOOGLE_PLAY_RTDN_TOKEN), mode: env.GOOGLE_PLAY_RTDN_AUDIENCE ? 'oidc' : (env.GOOGLE_PLAY_RTDN_TOKEN ? 'token' : null), endpoint: `${env.APP_URL}/api/billing/google-play/rtdn` },
-      },
-    },
-    removed: ['manual_transfer', 'paypal', 'binance_pay', 'redotpay', 'baridimob', 'usdt_trc20'],
-  });
-});
-/** v1.8: other payment methods were removed: nothing can be re-enabled from the panel. */
-const putPaymentMethods = asyncHandler(async () => {
-  throw new AppError('طرق الدفع الأخرى أُزيلت. Google Play هو طريقة الدفع الوحيدة.', 410, 'PAYMENT_METHOD_REMOVED');
-});
-/**
- * v1.9: every product the server sells, with its state in Play Console (ACTIVE / INACTIVE / MISSING): a product is
- * offered in the app only when it is ACTIVE there. Prices in TIKBOZ are reference prices; the buyer pays the price
- * set in Play Console (shown in the app from Google Play).
- */
-const playCatalogStatus = asyncHandler(async (req, res) => {
-  const gp = require('../services/googlePlay.service');
-  const store = await gp.playProducts({ force: req.method === 'POST' });
-  const byId = new Map((store.products || []).map((p) => [p.productId, p]));
-  const state = (id) => (store.all ? 'UNKNOWN' : !store.checked && !store.products.length ? 'UNKNOWN' : byId.has(id) ? (byId.get(id).active ? 'ACTIVE' : 'INACTIVE') : 'MISSING');
-  const s = await getSettings();
-  const [packages, offers] = await Promise.all([
-    prisma.pointPackage.findMany({ orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }] }),
-    prisma.offer.findMany({ where: { playProductId: { not: null } }, orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }] }),
-  ]);
-  const rows = [
-    ...packages.map((p) => ({ kind: 'points', id: p.id, productId: p.slug, name: p.name, priceCents: p.priceCents, points: String(BigInt(p.points) + BigInt(p.bonusPoints)), enabled: p.isActive })),
-    ...offers.map((o) => ({ kind: 'offer', id: o.id, productId: o.playProductId, name: o.title, priceCents: o.newPriceCents, points: o.pointsOverride != null ? String(o.pointsOverride) : null, enabled: o.isActive, endsAt: o.endsAt, maxClaimsPerUser: o.maxClaimsPerUser })),
-    ...(s.vipPro?.plans || []).map((p) => ({ kind: 'vip', id: p.key, productId: p.productId || p.key, name: p.name, priceCents: p.priceCents, period: p.period, bonusPerTask: p.bonusPerTask, enabled: p.enabled !== false })),
-  ].map((r) => ({ ...r, play: state(r.productId), playStates: byId.has(r.productId) ? byId.get(r.productId).states : [], onSale: r.enabled && (store.all || store.active.has(r.productId)) }));
-  const known = new Set(rows.map((r) => r.productId));
-  res.json({
-    success: true, configured: gp.isConfigured(), checked: Boolean(store.checked), stale: Boolean(store.stale), error: store.error || null,
-    checkedAt: store.at ? new Date(store.at).toISOString() : null,
-    rows, unusedInPlay: (store.products || []).filter((p) => !known.has(p.productId)).map((p) => ({ productId: p.productId, type: p.type, active: p.active })),
-  });
-});
-
-/** v1.9: re-reads ONE Google Play subscription from Google now (admin "sync"). */
-const playSubscriptionSync = asyncHandler(async (req, res) => {
-  const gp = require('../services/googlePlay.service');
-  const row = await prisma.vipSubscription.findUnique({ where: { id: req.params.id } });
-  if (!row || row.method !== 'google_play') throw new AppError('اشتراك Google Play غير موجود', 404, 'PLAY_SUBSCRIPTION_NOT_FOUND');
-  const token = gp.openToken(row.tokenEnc);
-  if (!token) throw new AppError('رمز الشراء غير محفوظ لهذا الاشتراك (أقدم من v1.9): يُحدَّث عند «استعادة المشتريات» من التطبيق أو بإشعار Google.', 409, 'PLAY_TOKEN_UNAVAILABLE');
-  const out = await gp.syncSubscriptionToken(token);
-  await prisma.adminLog.create({ data: { actorId: req.user.id, action: 'PLAY_SUBSCRIPTION_SYNC', target: row.userId, details: { subscriptionId: row.id, status: out.status || null }, ip: req.user.lastIp || '' } });
-  res.json({ success: true, ...out });
-});
-
-/** v1.9: runs the Google Play sweep now (subscriptions due + refunds since the last run). */
-/** v1.9: can the server's Google Play key verify purchases and read refunds? (read-only, admin) */
-const playPermissions = asyncHandler(async (req, res) => {
-  res.json({ success: true, ...(await require('../services/googlePlay.service').permissionCheck()) });
-});
-
-const playSweep = asyncHandler(async (req, res) => {
-  const gp = require('../services/googlePlay.service');
-  const out = await gp.sweep(new Date(), { force: true });
-  await prisma.adminLog.create({ data: { actorId: req.user.id, action: 'PLAY_SWEEP', target: 'google_play', details: out, ip: req.user.lastIp || '' } });
-  res.json({ success: true, ...out });
-});
-
-const paymentTransactions = asyncHandler(async (req, res) => {
-  res.json({ success: true, ...(await payments.listTransactions(req.query)) });
-});
-const paymentAction = asyncHandler(async (req, res) => {
-  const b = req.body || {};
-  const action = String(b.action || '').toUpperCase();
-  let out;
-  if (action === 'APPROVE') out = await payments.approve(req.params.id, { actor: req.user, allowFromRejected: true, note: 'Manual approval (payments)' });
-  else if (action === 'REFUND') {
-    if (String(b.confirm || '') !== 'REFUND') throw new AppError('اكتب REFUND لتأكيد الاسترجاع', 400, 'REFUND_CONFIRM_REQUIRED');
-    out = await payments.refund(req.params.id, { actor: req.user, reason: b.reason, source: 'admin' });
-  } else if (['FAIL', 'CANCEL', 'REJECT'].includes(action)) out = { purchase: await payments.close(req.params.id, { FAIL: 'FAILED', CANCEL: 'CANCELLED', REJECT: 'REJECTED' }[action], { actor: req.user, reason: b.reason }) };
-  else throw new AppError('إجراء غير معروف', 400, 'PAYMENT_BAD_ACTION');
-  const p = out.purchase;
-  res.json({ success: true, purchase: { id: p.id, status: p.status, pointsGiven: big(p.pointsGiven), refundShortfall: big(p.refundShortfall || 0n) }, credited: out.credited, reversed: out.reversed, shortfall: out.shortfall });
-});
-const paymentEvents = asyncHandler(async (_req, res) => {
-  const rows = await prisma.paymentEvent.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
-  res.json({ success: true, items: rows });
 });
 
 /* ------------------------------------------------------------------ audit */
@@ -447,14 +350,12 @@ const auditLog = asyncHandler(async (req, res) => {
   res.json({ success: true, items, total });
 });
 
-module.exports = { playCatalogStatus, playPermissions, playSubscriptionSync, playSweep,
-  me, getLinks, putLinks, checkLinkHandler,
+module.exports = { me, getLinks, putLinks, checkLinkHandler,
   getMaintenance, putMaintenance, maintenanceHistory, getUpdates, putUpdates, createRelease,
   emailStatus, emailTest, emailLogs,
   pointsLedgerExport, getPointsSettings, putPointsSettings,
   pointsSearch, pointsProfile, pointsAdjust, pointsBulkPreview, pointsBulkCreate, pointsBatches, pointsBatch, pointsBatchResume, pointsLedger, getTaskBonus, putTaskBonus,
   referralView, referralAdjust, referralAdjustments, getReferralProgram, putReferralProgram,
   vipSubscribers, vipUser, vipAction, getVipSettings, putVipSettings,
-  getPaymentMethods, putPaymentMethods, paymentTransactions, paymentAction, paymentEvents,
   auditLog,
 };

@@ -15,7 +15,7 @@ const OFFICIAL_SITE_URL = 'https://whsto.com';
 // the Google Play listing (package registered in Play Console; the website APK keeps com.tikboost.wh.app)
 const PLAY_URL = 'https://play.google.com/store/apps/details?id=com.whsto.tikboz';
 const CAMPAIGN_TYPES = ['FOLLOWERS', 'LIKES', 'VIEWS', 'COMMENTS'];
-const MAINTENANCE_FEATURES = ['signup', 'tasks', 'campaigns', 'purchases', 'wheel', 'rewards', 'referrals', 'vip', 'offers'];
+const MAINTENANCE_FEATURES = ['signup', 'tasks', 'campaigns', 'wheel', 'rewards', 'referrals', 'vip'];
 // Download links the app may open. Anything else is refused when saved (no update from unknown sources).
 const DEFAULT_UPDATE_HOSTS = ['play.google.com', 'whsto.com', 'www.whsto.com'];
 
@@ -259,7 +259,7 @@ function normalizeVipRewards(r) {
   };
 }
 
-/** Extra presentation/offer fields of a VIP plan (the v1.5 fields are normalised by appSettings). */
+/** Extra presentation fields of a (free) VIP plan (the v1.5 fields are normalised by appSettings). */
 function normalizeVipPlanExtras(plan) {
   const p = plan || {};
   const perks = Array.isArray(p.perks) ? p.perks.map((x) => str(x, '', 120)).filter(Boolean).slice(0, 12) : [];
@@ -269,20 +269,7 @@ function normalizeVipPlanExtras(plan) {
     icon: str(p.icon, '👑', 8),
     color: /^#[0-9a-fA-F]{6}$/.test(String(p.color || '')) ? p.color : '#F5B300',
     badge: str(p.badge, '', 30),
-    discountPct: int(p.discountPct, 0, 90, 0),
-    offerEndsAt: isoOrNull(p.offerEndsAt),
     description: str(p.description, '', 300),
-    // v1.7: Google Play product to sell this plan with a wheel discount, per discount % (created in Play Console)
-    discountProducts: (() => {
-      const src = p.discountProducts && typeof p.discountProducts === 'object' ? p.discountProducts : {};
-      const out = {};
-      Object.keys(src).slice(0, 20).forEach((k) => {
-        const pct = Number(k);
-        const id = String(src[k] || '').trim();
-        if (Number.isInteger(pct) && pct >= 1 && pct <= 90 && /^[a-z0-9][a-z0-9._]{0,99}$/.test(id)) out[String(pct)] = id;
-      });
-      return out;
-    })(),
   };
 }
 

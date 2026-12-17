@@ -6,7 +6,6 @@ const { adjustPoints } = require('../services/points.service');
 const { notify } = require('../services/notifications.service');
 const { paginate, asyncHandler, randomCode } = require('../utils/helpers');
 const { getSettings, updateSettings } = require('../services/appSettings.service');
-const { purchaseReceipt } = require('./purchase.controller');
 
 async function logAdmin(actor, action, target, details) {
   await prisma.adminLog.create({
@@ -258,66 +257,6 @@ const campaignAction = asyncHandler(async (req, res) => {
   res.json({ success: true, campaign });
 });
 
-const listPurchases = asyncHandler(async (req, res) => {
-  const { skip, take } = paginate(req.query.page, req.query.limit);
-  const where = {};
-  if (req.query.status) where.status = req.query.status;
-  const items = await prisma.purchase.findMany({
-    where,
-    orderBy: { createdAt: 'desc' },
-    skip,
-    take,
-    include: { user: { select: { id: true, name: true, email: true } }, package: true },
-  });
-  res.json({
-    success: true,
-    items: items.map((purchase) => {
-      const { notes: _notes, ...safePurchase } = purchase;
-      return {
-      ...safePurchase,
-      pointsGiven: purchase.pointsGiven.toString(),
-      package: purchase.package
-        ? {
-            ...purchase.package,
-            points: purchase.package.points.toString(),
-            bonusPoints: purchase.package.bonusPoints.toString(),
-          }
-        : null,
-      transactionId: purchase.reference || null,
-      paymentMethod: (() => {
-        try {
-          const meta = purchase.notes ? JSON.parse(purchase.notes) : {};
-          return meta.paymentMethod || { key: purchase.method, label: purchase.method };
-        } catch (_) { return { key: purchase.method, label: purchase.method }; }
-      })(),
-      offerTitle: (() => {
-        try { return purchase.notes ? (JSON.parse(purchase.notes).offerTitle || null) : null; } catch (_) { return null; }
-      })(),
-      hasReceipt: (() => {
-        try { return !!(purchase.notes && JSON.parse(purchase.notes).receiptImageData); } catch (_) { return false; }
-      })(),
-    };
-    }),
-  });
-});
-
-const approvePurchase = asyncHandler(async (req, res) => {
-  // v1.6: conditional PENDING/REJECTED -> APPROVED + points in ONE transaction (a double click cannot pay twice)
-  const payments = require('../services/payments.service');
-  const r = await payments.approve(req.params.id, { actor: req.user, allowFromRejected: true, note: 'Package purchase (manual approval)' });
-  if (r.credited) await notify(r.purchase.userId, '✅ تم اعتماد الشراء', `تم إضافة ${r.purchase.pointsGiven} نقطة إلى حسابك`, 'success');
-  res.json({ success: true, alreadyProcessed: Boolean(r.alreadyProcessed) });
-});
-
-const rejectPurchase = asyncHandler(async (req, res) => {
-  // only a PENDING request can be rejected; a paid one goes through the refund flow (points are taken back)
-  const payments = require('../services/payments.service');
-  const reason = String((req.body && req.body.reason) || 'Rejected').slice(0, 300);
-  const purchase = await payments.close(req.params.id, 'REJECTED', { actor: req.user, reason });
-  await notify(purchase.userId, '❌ تم رفض الشراء', reason || 'تواصل مع الدعم', 'warning');
-  res.json({ success: true });
-});
-
 const listReports = asyncHandler(async (req, res) => {
   const { skip, take } = paginate(req.query.page, req.query.limit);
   const where = {};
@@ -541,18 +480,6 @@ const updatePricingSettings = asyncHandler(async (req, res) => {
   });
 });
 
-const getPaymentSettings = asyncHandler(async (_req, res) => {
-  const settings = await getSettings();
-  res.json({ success: true, payments: settings.payments, settings });
-});
-
-const updatePaymentSettings = asyncHandler(async (req, res) => {
-  const patch = { payments: req.body?.payments || req.body || {} };
-  const settings = await updateSettings(patch);
-  await logAdmin(req.user, 'SETTINGS_PAYMENTS_UPDATE', null, { patch });
-  res.json({ success: true, payments: settings.payments, settings });
-});
-
 const listWheelPrizes = asyncHandler(async (_req, res) => {
   const items = await prisma.wheelPrize.findMany({ orderBy: { sortOrder: 'asc' } });
   const active = items.filter((i) => i.isActive);
@@ -629,20 +556,14 @@ const stats = asyncHandler(async (req, res) => {
   const active7 = new Date(to.getTime() - 7 * 86400000);
   const active30 = new Date(to.getTime() - 30 * 86400000);
 
-  const [users, campaigns, completedCampaigns, pendingPurchases, approvedPurchases, rejectedPurchases, tasksDone, totalPoints, totalReferrals,
-    periodRevenue, periodPurchases, payingUsers, activeDay, active7d, active30d, newUsersPeriod] = await Promise.all([
+  const [users, campaigns, completedCampaigns, tasksDone, totalPoints, totalReferrals,
+    activeDay, active7d, active30d, newUsersPeriod] = await Promise.all([
     prisma.user.count(),
     prisma.campaign.count(),
     prisma.campaign.count({ where: { status: 'COMPLETED' } }),
-    prisma.purchase.count({ where: { status: 'PENDING' } }),
-    prisma.purchase.count({ where: { status: 'APPROVED' } }),
-    prisma.purchase.count({ where: { status: 'REJECTED' } }),
     prisma.task.count({ where: { status: 'VERIFIED' } }),
     prisma.user.aggregate({ _sum: { points: true, totalEarned: true, totalSpent: true } }),
     prisma.user.count({ where: { referredById: { not: null } } }),
-    prisma.purchase.aggregate({ where: { status: 'APPROVED', approvedAt: { gte: from, lte: to } }, _sum: { priceCents: true }, _count: { _all: true } }),
-    prisma.purchase.count({ where: { createdAt: { gte: from, lte: to } } }),
-    prisma.purchase.findMany({ where: { status: 'APPROVED', approvedAt: { gte: from, lte: to } }, distinct: ['userId'], select: { userId: true } }),
     prisma.user.count({ where: { status: 'ACTIVE', lastLoginAt: { gte: activeSince, lte: to } } }),
     prisma.user.count({ where: { status: 'ACTIVE', lastLoginAt: { gte: active7, lte: to } } }),
     prisma.user.count({ where: { status: 'ACTIVE', lastLoginAt: { gte: active30, lte: to } } }),
@@ -651,10 +572,6 @@ const stats = asyncHandler(async (req, res) => {
 
   res.json({ success: true, stats: {
     users, campaigns, completedCampaigns, tasksDone, totalReferrals,
-    purchases: { pending: pendingPurchases, approved: approvedPurchases, rejected: rejectedPurchases, period: periodPurchases },
-    revenueCents: periodRevenue._sum.priceCents || 0,
-    revenueCount: periodRevenue._count._all || 0,
-    payingUsers: payingUsers.length,
     newUsersPeriod,
     activeUsers: { day: activeDay, days7: active7d, days30: active30d },
     period: { from, to },
@@ -664,23 +581,6 @@ const stats = asyncHandler(async (req, res) => {
       totalSpent: (totalPoints._sum.totalSpent || 0n).toString(),
     },
   }});
-});
-
-const recalculateRevenue = asyncHandler(async (req, res) => {
-  const approved = await prisma.purchase.aggregate({
-    where: { status: 'APPROVED' },
-    _sum: { priceCents: true },
-    _count: { _all: true },
-  });
-  const payingUsers = await prisma.purchase.findMany({
-    where: { status: 'APPROVED' }, distinct: ['userId'], select: { userId: true },
-  });
-  await logAdmin(req.user, 'REVENUE_RECALCULATE', null, {
-    revenueCents: approved._sum.priceCents || 0,
-    purchases: approved._count._all || 0,
-    payingUsers: payingUsers.length,
-  });
-  res.json({ success: true, revenueCents: approved._sum.priceCents || 0, purchases: approved._count._all || 0, payingUsers: payingUsers.length, recalculatedAt: new Date() });
 });
 
 const topUsers = asyncHandler(async (_req, res) => {
@@ -705,10 +605,9 @@ const chart = asyncHandler(async (req, res) => {
   const sinceDay = new Date(since);
   sinceDay.setHours(0, 0, 0, 0);
 
-  const [signups, tasks, purchases, logins] = await Promise.all([
+  const [signups, tasks, logins] = await Promise.all([
     prisma.user.findMany({ where: { createdAt: { gte: sinceDay } }, select: { createdAt: true } }),
     prisma.task.findMany({ where: { createdAt: { gte: sinceDay } }, select: { createdAt: true } }),
-    prisma.purchase.findMany({ where: { status: 'APPROVED', approvedAt: { gte: sinceDay } }, select: { approvedAt: true, priceCents: true } }),
     prisma.user.findMany({ where: { lastLoginAt: { gte: sinceDay } }, select: { lastLoginAt: true } }),
   ]);
 
@@ -716,7 +615,7 @@ const chart = asyncHandler(async (req, res) => {
   for (let i = 0; i < days; i += 1) {
     const day = new Date(Date.now() - (days - 1 - i) * 24 * 60 * 60 * 1000);
     const key = day.toISOString().slice(0, 10);
-    buckets[key] = { date: key, signups: 0, tasks: 0, revenueCents: 0, activeLogins: 0 };
+    buckets[key] = { date: key, signups: 0, tasks: 0, activeLogins: 0 };
   }
   for (const signup of signups) {
     const key = signup.createdAt.toISOString().slice(0, 10);
@@ -725,10 +624,6 @@ const chart = asyncHandler(async (req, res) => {
   for (const task of tasks) {
     const key = task.createdAt.toISOString().slice(0, 10);
     if (buckets[key]) buckets[key].tasks += 1;
-  }
-  for (const purchase of purchases) {
-    const key = purchase.approvedAt.toISOString().slice(0, 10);
-    if (buckets[key]) buckets[key].revenueCents += Number(purchase.priceCents || 0);
   }
   for (const login of logins) {
     const key = login.lastLoginAt.toISOString().slice(0, 10);
@@ -883,7 +778,6 @@ const deleteAdmin = asyncHandler(async (req,res) => {
 
 module.exports = {
   listUsers,
-  purchaseReceipt,
   userDetail,
   updateUser,
   deleteUser,
@@ -894,9 +788,6 @@ module.exports = {
   updateRole,
   listCampaigns,
   campaignAction,
-  listPurchases,
-  approvePurchase,
-  rejectPurchase,
   listReports,
   resolveReport,
   listPasswordResetRequests,
@@ -911,14 +802,11 @@ module.exports = {
   updateAppSettings,
   getPricingSettings,
   updatePricingSettings,
-  getPaymentSettings,
-  updatePaymentSettings,
   listWheelPrizes,
   updateWheelPrize,
   createWheelPrize,
   deleteWheelPrize,
   stats,
-  recalculateRevenue,
   topUsers,
   chart,
   adminLogs,

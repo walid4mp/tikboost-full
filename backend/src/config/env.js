@@ -26,16 +26,6 @@ module.exports = {
     process.env.SOCKET_CORS_ORIGIN || (NODE_ENV === 'production' ? APP_URL : '*'),
   ENABLE_GOOGLE_LOGIN: (process.env.ENABLE_GOOGLE_LOGIN || 'false') === 'true',
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
-  GOOGLE_PLAY_PACKAGE_NAME: process.env.GOOGLE_PLAY_PACKAGE_NAME || 'com.whsto.tikboz', // the Play Console app (Google Play build)
-  GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '',
-  // v1.8 Google Play Real-time developer notifications (Pub/Sub push). Configure at least one:
-  //  - GOOGLE_PLAY_RTDN_AUDIENCE: the "audience" set on the authenticated push subscription (OIDC token checked)
-  //  - GOOGLE_PLAY_RTDN_TOKEN: a long random secret appended to the push endpoint as ?token=...
-  GOOGLE_PLAY_RTDN_AUDIENCE: process.env.GOOGLE_PLAY_RTDN_AUDIENCE || '',
-  GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT: process.env.GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT || '',
-  GOOGLE_PLAY_RTDN_TOKEN: process.env.GOOGLE_PLAY_RTDN_TOKEN || '',
-  // v1.9: key that encrypts stored subscription purchase tokens (defaults to a key derived from JWT_REFRESH_SECRET)
-  PLAY_TOKEN_KEY: process.env.PLAY_TOKEN_KEY || '',
   ENABLE_LEGACY_PASSWORD_RESET:
     (process.env.ENABLE_LEGACY_PASSWORD_RESET || 'false') === 'true',
   EMAIL_OTP_TTL_MIN: parseInt(process.env.EMAIL_OTP_TTL_MIN || '10', 10),

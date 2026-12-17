@@ -66,6 +66,7 @@ async function getCounters(userId, client = prisma, since = null) {
   const [tasksCompleted, campaignsCreated, purchasesApproved, referralsCount] = await Promise.all([
     client.task.count({ where: { executorId: userId, status: 'VERIFIED', ...(dateFilter ? { createdAt: dateFilter } : {}) } }),
     client.campaign.count({ where: { ownerId: userId, ...(dateFilter ? { createdAt: dateFilter } : {}) } }),
+    // v2.0: nothing can be bought any more; past approved rows still count toward XP so no level goes down
     client.purchase.count({ where: { userId, status: 'APPROVED', ...(dateFilter ? { createdAt: dateFilter } : {}) } }),
     client.user.count({ where: { referredById: userId, ...(dateFilter ? { createdAt: dateFilter } : {}) } }),
   ]);

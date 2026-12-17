@@ -211,10 +211,8 @@ const systemHealth = asyncHandler(async (_req, res) => {
   const dbMs = Date.now() - startedAt;
 
   const now = new Date();
-  const [pendingPurchases, openReports, pendingVip, pendingResets, notificationsTotal, deviceTotal] = await Promise.all([
-    prisma.purchase.count({ where: { status: 'PENDING' } }).catch(() => null),
+  const [openReports, pendingResets, notificationsTotal, deviceTotal] = await Promise.all([
     prisma.report.count({ where: { status: 'OPEN' } }).catch(() => null),
-    prisma.vipSubscription.count({ where: { status: 'PENDING' } }).catch(() => null),
     prisma.passwordResetToken.count({ where: { status: 'PENDING', expiresAt: { gt: now } } }).catch(() => null),
     prisma.notification.count().catch(() => null),
     prisma.deviceToken.count().catch(() => null),
@@ -230,8 +228,6 @@ const systemHealth = asyncHandler(async (_req, res) => {
   }
   if (env.EMAIL_PROVIDER !== 'smtp' && !env.EMAIL_API_KEY) warnings.push({ level: 'warn', text: 'مزود البريد الإلكتروني غير مضبوط (EMAIL_API_KEY).' });
   if (env.SOCKET_CORS_ORIGIN === '*') warnings.push({ level: 'warn', text: 'CORS مفتوح للجميع (SOCKET_CORS_ORIGIN=*).' });
-  if (!env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) warnings.push({ level: 'error', text: 'التحقق من مشتريات Google Play غير مضبوط (GOOGLE_PLAY_SERVICE_ACCOUNT_JSON): لا يمكن بيع النقاط أو VIP.' });
-  if (!env.GOOGLE_PLAY_RTDN_AUDIENCE && !env.GOOGLE_PLAY_RTDN_TOKEN) warnings.push({ level: 'warn', text: 'إشعارات Google Play الفورية (RTDN) غير مضبوطة: التجديد والإلغاء والاسترداد لن تصل تلقائياً.' });
   if (notificationsTotal !== null && notificationsTotal > 500000) {
     warnings.push({ level: 'warn', text: `جدول الإشعارات كبير (${notificationsTotal}). استخدم أمر "حذف الإشعارات القديمة".` });
   }
@@ -250,10 +246,9 @@ const systemHealth = asyncHandler(async (_req, res) => {
     services: {
       firebase: fcm.isConfigured(),
       email: env.EMAIL_PROVIDER === 'smtp' ? !!env.SMTP_HOST : !!env.EMAIL_API_KEY,
-      googlePlay: !!env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON,
       googleLogin: !!env.ENABLE_GOOGLE_LOGIN,
     },
-    queues: { pendingPurchases, openReports, pendingVip, pendingResets },
+    queues: { openReports, pendingResets },
     tables: { notifications: notificationsTotal, devices: deviceTotal },
     warnings,
   });

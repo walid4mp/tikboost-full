@@ -1,6 +1,6 @@
 /**
  * Where the app was installed from (sent by the Flutter build in `X-TIKBOZ-Channel`: play | direct).
- * v1.8: informational only — every channel pays with Google Play Billing (the manual methods were removed).
+ * Informational only (v2.0: TIKBOZ has no purchases or payments on any channel).
  */
 function clientChannel(req) {
   const v = String((req && req.headers && req.headers['x-tikboz-channel']) || '').trim().toLowerCase();

@@ -126,18 +126,17 @@ test('development: convenience admins get private random passwords (never the ol
   assert.deepEqual((await seed.ensureDevAdmins()).created, [], 'second boot creates nothing');
 });
 
-test('default wheel prizes / packages are seeded once; admin edits and deletions survive every restart', async () => {
-  await seed.ensureWheel(); await seed.ensurePackages();
-  assert.equal(rows('wheelPrize').length, 10); assert.equal(rows('pointPackage').length, 5);
+test('default wheel prizes are seeded once; admin edits and deletions survive every restart (v2.0: no point packages)', async () => {
+  await seed.ensureWheel();
+  assert.equal(rows('wheelPrize').length, 10);
+  assert.equal(typeof seed.ensurePackages, 'undefined', 'TIKBOZ v2.0 sells nothing: no packages are seeded');
   const p0 = rows('wheelPrize').find((p) => p.sortOrder === 0);
   await T.fake.wheelPrize.update({ where: { id: p0.id }, data: { weight: 99, label: 'جائزتي', isActive: false } });
   await T.fake.wheelPrize.delete({ where: { id: rows('wheelPrize').find((p) => p.sortOrder === 5).id } });
-  const pk = rows('pointPackage')[0]; await T.fake.pointPackage.update({ where: { id: pk.id }, data: { priceCents: 12345 } });
-  await seed.ensureWheel(); await seed.ensurePackages(); await seed.ensureWheel();
+  await seed.ensureWheel(); await seed.ensureWheel();
   assert.equal(rows('wheelPrize').length, 9, 'a deleted prize is not resurrected');
   const again = rows('wheelPrize').find((p) => p.id === p0.id);
   assert.deepEqual([again.weight, again.label, again.isActive], [99, 'جائزتي', false], 'odds/label/active edited in the panel are kept');
-  assert.equal(rows('pointPackage').find((p) => p.id === pk.id).priceCents, 12345);
 });
 
 test('an existing production database (prizes but no seed marker) is left exactly as it is', async () => {

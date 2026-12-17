@@ -54,6 +54,8 @@ app.use(morgan(env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
 app.use('/api', apiLimiter);
 // v1.6: maintenance is enforced by the server (admins, exempt accounts and health/state endpoints pass)
+// v2.0: every purchase / payment API was removed (old app versions get 410 PAYMENTS_REMOVED)
+app.use('/api', require('./utils/paymentsRemoved').gate);
 app.use(require('./services/maintenance.service').gate());
 
 app.use('/admin', express.static(path.join(__dirname, '..', '..', 'admin-panel')));
@@ -69,9 +71,6 @@ app.use('/api/auth', require('./routes/auth.routes'));
 app.use('/api/user', require('./routes/user.routes'));
 app.use('/api/campaigns', require('./routes/campaign.routes'));
 app.use('/api/tasks', require('./routes/task.routes'));
-app.use('/api/packages', require('./routes/package.routes'));
-app.use('/api/payments', require('./routes/payments.routes'));
-app.use('/api/billing', require('./routes/billing.routes'));
 app.use('/api/referrals', require('./routes/referral.routes'));
 app.use('/api/notifications', require('./routes/notification.routes'));
 app.use('/api/vip', require('./routes/vip.routes'));

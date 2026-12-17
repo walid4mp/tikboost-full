@@ -87,7 +87,7 @@ async function buildPrize(body, existing, settings) {
   const plans = (settings.vipPro?.plans || []).filter((p) => p.enabled !== false).map((p) => p.key);
   const planKey = pick('vipPlanKey') ? String(pick('vipPlanKey')) : null;
   if (planKey && !plans.includes(planKey)) throw new AppError('باقة VIP غير موجودة أو متوقفة.', 400, 'PRIZE_PLAN');
-  d.vipPlanKey = ['VIP_DAYS', 'VIP_UPGRADE', 'VIP_DISCOUNT'].includes(type) ? planKey : null;
+  d.vipPlanKey = ['VIP_DAYS', 'VIP_UPGRADE'].includes(type) ? planKey : null;
 
   if (E.VIP_TYPES.includes(type)) {
     d.vipDays = intOrNull(pick('vipDays'), 1, 3650, 'مدة VIP بالأيام');
@@ -99,14 +99,10 @@ async function buildPrize(body, existing, settings) {
     if (pol === 'CONVERT_TO_POINTS' && (!d.fallbackPoints || d.fallbackPoints <= 0n)) throw new AppError('حدّد نقاط الاستبدال عند اختيار «استبدال الجائزة بنقاط».', 400, 'PRIZE_FALLBACK');
   } else { d.vipDays = null; d.existingVipPolicy = null; d.fallbackPoints = null; }
 
-  if (type === 'VIP_DISCOUNT') {
-    d.discountPct = intOrNull(pick('discountPct'), 1, 90, 'نسبة الخصم');
-    if (!d.discountPct) throw new AppError('حدّد نسبة الخصم (1 – 90%).', 400, 'PRIZE_DISCOUNT');
-    d.rewardValidDays = intOrNull(pick('rewardValidDays'), 1, 365, 'صلاحية الخصم بالأيام') || 30;
-  } else {
-    d.discountPct = null;
-    d.rewardValidDays = type === 'CUSTOM' ? intOrNull(pick('rewardValidDays'), 1, 365, 'صلاحية الهدية بالأيام') : null;
-  }
+  // v2.0: TIKBOZ sells nothing, so a "discount on VIP" prize has no meaning and cannot be created any more
+  if (type === 'VIP_DISCOUNT') throw new AppError('جوائز الخصم أُزيلت: TIKBOZ مجاني بالكامل ولا يبيع شيئاً.', 410, 'PRIZE_DISCOUNT_REMOVED');
+  d.discountPct = null;
+  d.rewardValidDays = type === 'CUSTOM' ? intOrNull(pick('rewardValidDays'), 1, 365, 'صلاحية الهدية بالأيام') : null;
 
   d.giftText = pick('giftText') ? String(pick('giftText')).trim().slice(0, 200) : null;
   d.description = pick('description') ? String(pick('description')).trim().slice(0, 300) : null;

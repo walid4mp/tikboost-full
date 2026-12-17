@@ -10,15 +10,14 @@ const { AppError } = require('../utils/errors');
  */
 const ALL_PERMISSIONS = [
   // since v1.0
-  'dashboard', 'users', 'campaigns', 'purchases', 'reports', 'notifications',
-  'logs', 'ads', 'packages', 'offers', 'rewards', 'wheels', 'admins', 'settings', 'analytics',
+  'dashboard', 'users', 'campaigns', 'reports', 'notifications',
+  'logs', 'ads', 'rewards', 'wheels', 'admins', 'settings', 'analytics',
   // v1.6
   'points',                // individual points management + points ledger
   'points_bulk',           // group grants (many / all / VIP / filters)
   'referrals',             // referral management (adjust / correct)
   'referrals_reset',       // reset a user's referral count to zero
   'vip',                   // VIP subscribers, plans and VIP rewards
-  'payments',              // payment methods, payment log, refunds
   'maintenance',           // maintenance mode + app updates
   'email',                 // e-mail provider status, test e-mail, e-mail log (incl. failure reasons)
   'password_reset_reveal', // see/regenerate a backup reset code (every access is audited)
@@ -30,7 +29,8 @@ const HIGH_RISK = ['admins', 'points_bulk', 'referrals_reset', 'password_reset_r
 const ROLE_DEFAULTS = {
   ADMIN: ALL_PERMISSIONS.filter((p) => !HIGH_RISK.includes(p)),
   MODERATOR: ['dashboard', 'users', 'campaigns', 'reports', 'notifications', 'logs'],
-  FINANCE: ['dashboard', 'purchases', 'packages', 'offers', 'payments', 'vip', 'points', 'logs', 'analytics'],
+  // v2.0: TIKBOZ is free (no purchases, packages, offers or payments): the old keys are ignored if still stored.
+  FINANCE: ['dashboard', 'vip', 'points', 'logs', 'analytics'],
 };
 
 const STAFF_ROLES = ['ADMIN', 'MODERATOR', 'FINANCE', 'SUPER_ADMIN'];
