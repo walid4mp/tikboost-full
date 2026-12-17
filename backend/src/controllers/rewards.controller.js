@@ -226,7 +226,7 @@ const claimWheelExtraSpin = asyncHandler(async (req, res) => {
 });
 
 const claimLoginReward = asyncHandler(async (req, res) => {
-  const result = await serialisedClaim(req.user.id, (tx) => claimDailyLogin(req.user.id, tx));
+  const result = await serialisedClaim(req.user.id, 'daily-login', () => claimDailyLogin(req.user.id));
   res.json({
     success: true,
     rewardPoints: result.rewardPoints.toString(),
@@ -242,7 +242,7 @@ const chestStatus = asyncHandler(async (req, res) => {
 });
 
 const openChest = asyncHandler(async (req, res) => {
-  const result = await serialisedClaim(req.user.id, (tx) => openDailyChest(req.user.id, tx));
+  const result = await serialisedClaim(req.user.id, 'daily-chest', () => openDailyChest(req.user.id));
   res.json({
     success: true,
     type: result.type,
@@ -263,7 +263,7 @@ const dailyTasks = asyncHandler(async (req, res) => {
 const claimTaskReward = asyncHandler(async (req, res) => {
   const key = String(req.params.key || '').trim();
   if (!key) throw new AppError('Task key required', 400);
-  const result = await serialisedClaim(req.user.id, (tx) => claimDailyTask(req.user.id, key, tx));
+  const result = await serialisedClaim(req.user.id, `daily-task:${key}`, () => claimDailyTask(req.user.id, key));
   res.json({ success: true, rewardPoints: result.rewardPoints.toString(), item: result.item, balance: result.user.points.toString() });
 });
 
@@ -289,7 +289,7 @@ const achievements = asyncHandler(async (req, res) => {
 const claimAchievementReward = asyncHandler(async (req, res) => {
   const key = String(req.params.key || '').trim();
   if (!key) throw new AppError('Achievement key required', 400);
-  const result = await serialisedClaim(req.user.id, (tx) => claimAchievement(req.user.id, key, tx));
+  const result = await serialisedClaim(req.user.id, `achievement:${key}`, () => claimAchievement(req.user.id, key));
   res.json({ success: true, rewardPoints: result.rewardPoints.toString(), item: result.item, balance: result.user.points.toString() });
 });
 
@@ -390,7 +390,7 @@ const weekly = asyncHandler(async (req, res) => {
 });
 
 const claimWeekly = asyncHandler(async (req, res) => {
-  const result = await serialisedClaim(req.user.id, (tx) => claimWeeklyChallenge(req.user.id, req.params.key, tx));
+  const result = await serialisedClaim(req.user.id, `weekly:${req.params.key}`, () => claimWeeklyChallenge(req.user.id, req.params.key));
   res.json({ success: true, rewardPoints: result.rewardPoints.toString(), item: result.item, balance: result.user.points.toString() });
 });
 

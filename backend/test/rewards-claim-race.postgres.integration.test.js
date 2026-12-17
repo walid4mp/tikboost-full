@@ -65,7 +65,7 @@ test('parallel daily-login claims pay once (gamification claims are serialised p
   const claims = await Promise.all(Array.from({ length: 6 }, () => api('/api/rewards/login/claim', { method: 'POST', headers: auth, body: '{}' })));
   const ok = claims.filter((c) => c.response.status === 200);
   assert.equal(ok.length, 1, JSON.stringify(claims.map((c) => [c.response.status, c.body && c.body.code])));
-  for (const c of claims) if (c.response.status !== 200) assert.equal(c.body.code, 'LOGIN_ALREADY_CLAIMED');
+  for (const c of claims) if (c.response.status !== 200) assert.ok(['LOGIN_ALREADY_CLAIMED', 'CLAIM_IN_PROGRESS'].includes(c.body.code), c.body.code);
   const after = await prisma.user.findUnique({ where: { email } });
   assert.equal(after.points - before.points, BigInt(ok[0].body.rewardPoints));
 });

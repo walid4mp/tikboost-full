@@ -558,15 +558,33 @@ async function openDailyChest(userId, client = prisma) {
 }
 
 /**
- * Runs a reward claim of one user under a per-user transaction lock. The claim functions read the user's state,
- * check "already claimed" and then save it: without the lock two parallel requests (double tap, two devices,
- * replayed request) both pass the check and both pay. The second request now waits and then sees the claim.
+ * One claim at a time for the same reward of the same user. The claim functions read the user's state, check
+ * "already claimed" and then save it: without this, two parallel requests (double tap, two devices, replayed
+ * request) both pass the check and both pay. A short-lived marker row (unique key) is the mutex: no transaction
+ * is held while waiting, so the connection pool is never starved. A parallel request gets 409 at once; after
+ * the claim the saved state answers "already claimed". A marker left by a crash expires after 2 minutes.
  */
-async function serialisedClaim(userId, fn) {
-  return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gamification-claim:${userId}`}))`;
-    return fn(tx);
-  }, { timeout: 20000, maxWait: 10000 });
+const CLAIM_LOCK_TTL_MS = 2 * 60 * 1000;
+
+async function serialisedClaim(userId, lockName, fn) {
+  const key = `claim-lock:${userId}:${lockName}`.slice(0, 190);
+  const take = () => prisma.appSetting.create({ data: { key, valueJson: { at: Date.now() } } });
+  try {
+    await take();
+  } catch (error) {
+    if (error.code !== 'P2002') throw error;
+    const stale = await prisma.appSetting.deleteMany({ where: { key, updatedAt: { lt: new Date(Date.now() - CLAIM_LOCK_TTL_MS) } } });
+    if (!stale.count) throw new AppError('Reward claim already in progress', 409, 'CLAIM_IN_PROGRESS');
+    try { await take(); } catch (e) {
+      if (e.code === 'P2002') throw new AppError('Reward claim already in progress', 409, 'CLAIM_IN_PROGRESS');
+      throw e;
+    }
+  }
+  try {
+    return await fn(prisma);
+  } finally {
+    await prisma.appSetting.deleteMany({ where: { key } }).catch(() => {});
+  }
 }
 
 module.exports = {
