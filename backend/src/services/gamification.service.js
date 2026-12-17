@@ -169,7 +169,10 @@ async function buildGamificationProfile(userId, client = prisma) {
 }
 
 function buildDailyTaskStatus(settings, usage, state, dayCounters) {
-  const items = (Array.isArray(settings.dailyTasks?.items) ? settings.dailyTasks.items : []).filter((item) => item.type !== 'review_app' || settings.notifications?.reviewPromptEnabled !== false);
+  // Google Play policy (Ratings, Reviews and Installs): rewarding a store rating/review is prohibited, so a
+  // 'review_app' task is never listed nor paid, whatever the stored settings say. Asking for a rating without a
+  // reward (profile -> rate the app) stays allowed.
+  const items = (Array.isArray(settings.dailyTasks?.items) ? settings.dailyTasks.items : []).filter((item) => item.type !== 'review_app');
   const day = todayKey();
   const claims = state.dailyTaskClaims?.[day] || {};
   const manualProgress = state.manualTaskProgress?.[day] || {};

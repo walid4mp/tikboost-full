@@ -211,7 +211,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               child: ListTile(
                 leading: const Icon(Icons.star_rate_rounded, color: Colors.amber),
                 title: const Text('قيّم التطبيق ⭐'),
-                subtitle: const Text('ساعدنا بتقييم التطبيق واحصل على المكافأة إن كانت مفعلة.'),
+                subtitle: const Text('رأيك يساعدنا على التحسين (التقييم اختياري ولا يمنح نقاطاً).'),
                 trailing: const Icon(Icons.open_in_new_rounded),
                 onTap: () async {
                   await SoundService.instance.playTap();

@@ -192,7 +192,7 @@ const Map<String, List<String>> kTr = <String, List<String>>{
   'إجمالي الإنفاق': ['Total spent', 'Total des dépenses'],
   'راجع طلبات الشراء، الإثباتات، والموافقة أو الرفض.': ['Review purchase requests, proofs, and approve or reject.', 'Examinez les demandes d\'achat et les preuves, puis approuvez ou refusez.'],
   'قيّم التطبيق ⭐': ['Rate the app ⭐', 'Notez l\'application ⭐'],
-  'ساعدنا بتقييم التطبيق واحصل على المكافأة إن كانت مفعلة.': ['Help us by rating the app and get a reward if enabled.', 'Aidez-nous en notant l\'application et recevez une récompense si elle est activée.'],
+  'رأيك يساعدنا على التحسين (التقييم اختياري ولا يمنح نقاطاً).': ['Your feedback helps us improve (rating is optional and gives no points).', 'Votre avis nous aide à progresser (la note est facultative et ne donne aucun point).'],
   'رابط تقييم التطبيق غير مضبوط حالياً.': ['The app rating link isn\'t configured right now.', 'Le lien de notation de l\'application n\'est pas configuré.'],
   'اتصل بنا': ['Contact us', 'Contactez-nous'],
   'برنامج الإحالة': ['Referral program', 'Programme de parrainage'],
