@@ -1,6 +1,6 @@
 /* TIKBOZ Admin — «إدارة العجلات – Wheel Management» (v1.7)
    Two independent wheels — the lucky wheel and the referral wheel — each with its own prizes of every type (free points,
-   bonus points, VIP days, VIP discount, VIP upgrade, custom gift, no win), VIP offers, the odds table (exactly 100 %),
+   bonus points, VIP days, VIP upgrade, custom gift, no win), VIP offers, the odds table (exactly 100 %),
    the referral participation levels and renewal rules, participants, winners (corrections are recorded, never edited),
    per-user control (participations / points / VIP / prize / offer, always with a reason), the inviters contest and invites.
    Everything is a thin client of /api/admin/wheels/*: the SERVER enforces authentication, the `wheels` permission
@@ -12,7 +12,8 @@
 
   const PAGE = 25;
   const STATE_L = { DISABLED: ['معطّلة', 'gray'], NOT_STARTED: ['لم تبدأ بعد', 'warn'], ENDED: ['انتهت', 'red'], OPEN: ['مفتوحة الآن', 'green'], CLOSED: ['مغلقة — بانتظار الموعد التالي', 'blue'] };
-  const TYPES = ['POINTS', 'BONUS_POINTS', 'VIP_DAYS', 'VIP_DISCOUNT', 'VIP_UPGRADE', 'CUSTOM', 'NOTHING'];
+  // v2.0: VIP_DISCOUNT was removed with every purchase (old rows keep their label below, none can be created)
+  const TYPES = ['POINTS', 'BONUS_POINTS', 'VIP_DAYS', 'VIP_UPGRADE', 'CUSTOM', 'NOTHING'];
   const TYPE_L = { POINTS: 'نقاط مجانية', BONUS_POINTS: 'نقاط إضافية', VIP_DAYS: 'اشتراك VIP', VIP_DISCOUNT: 'خصم على VIP', VIP_UPGRADE: 'ترقية VIP', CUSTOM: 'هدية مخصصة', GIFT: 'هدية مخصصة', NOTHING: 'لا يوجد فوز' };
   const TYPE_I = { POINTS: '🪙', BONUS_POINTS: '✨', VIP_DAYS: '👑', VIP_DISCOUNT: '🏷️', VIP_UPGRADE: '⏫', CUSTOM: '🎁', GIFT: '🎁', NOTHING: '🍀' };
   const POINT_T = ['POINTS', 'BONUS_POINTS'];
@@ -33,7 +34,7 @@
   // ready-made VIP offers: they only pre-fill the editor, the admin reviews and saves (nothing is created by a click)
   const OFFER_PRESETS = [
     ['VIP مجاني 3 أيام', { type: 'VIP_DAYS', vipDays: 3 }], ['VIP مجاني 7 أيام', { type: 'VIP_DAYS', vipDays: 7 }], ['VIP مجاني 30 يوماً', { type: 'VIP_DAYS', vipDays: 30 }],
-    ['خصم 20% على VIP', { type: 'VIP_DISCOUNT', discountPct: 20, rewardValidDays: 30 }], ['خصم 50% على VIP', { type: 'VIP_DISCOUNT', discountPct: 50, rewardValidDays: 14 }],
+    
     ['ترقية VIP مجانية', { type: 'VIP_UPGRADE', vipDays: 7 }],
   ];
   const TABS = [['overview', '📊 نظرة عامة'], ['main', '🎡 عجلة الحظ'], ['referral', '🤝 عجلة الإحالات'], ['offers', '💎 عروض VIP'], ['participants', '👥 المشاركون'],
@@ -202,10 +203,8 @@
         h('label', { class: 'wfld' }, h('span', { text: 'مدة VIP (أيام)' }), vipDays, chips(vipDays, [1, 3, 7, 15, 30], ' يوم')),
         h('label', { class: 'wfld' }, h('span', { text: 'إذا كان الفائز مشتركاً في VIP حالياً' }), policy, h('small', { text: 'اشتراك حقيقي بتاريخ بداية ونهاية، بلا تكرار' })),
         fallback)),
-      only('VIP_DAYS VIP_UPGRADE VIP_DISCOUNT', h('div', { class: 'grid-3 wgr' }, h('label', { class: 'wfld' }, planLabel, planSel, planNote))),
-      only('VIP_DISCOUNT', h('div', { class: 'grid-3 wgr' }, h('label', { class: 'wfld' }, h('span', { text: 'نسبة الخصم %' }), discount, chips(discount, [10, 20, 30, 50], '%')))),
-      only('VIP_DISCOUNT CUSTOM', h('div', { class: 'grid-3 wgr' }, fld('صلاحية الجائزة بعد الفوز (أيام)', inp('rewardValidDays', 'number', d.rewardValidDays, { min: '1', max: '365', step: '1' }), 'فارغ = 30 يوماً للخصم، وبلا انتهاء للهدية'))),
-      only('VIP_DISCOUNT', hint('في نسخة Google Play يُستخدم الخصم عبر منتج Play مخفّض تربطه بالباقة من «إدارة VIP» (منتجات Play المخفّضة)؛ وفي الويب يُطبَّق على طلب الاشتراك ويُستهلك مرة واحدة عند اعتماده.')),
+      only('VIP_DAYS VIP_UPGRADE', h('div', { class: 'grid-3 wgr' }, h('label', { class: 'wfld' }, planLabel, planSel, planNote))),
+      only('CUSTOM', h('div', { class: 'grid-3 wgr' }, fld('صلاحية الجائزة بعد الفوز (أيام)', inp('rewardValidDays', 'number', d.rewardValidDays, { min: '1', max: '365', step: '1' }), 'فارغ = بلا انتهاء'))),
       only('CUSTOM', h('div', { class: 'grid-3 wgr' }, fld('وصف الهدية (يراه الفائز)', inp('giftText', 'text', d.giftText, { maxlength: '200' }), 'ميزة داخل التطبيق فقط (لا نقود، لا بطاقات هدايا، لا عملات — سياسة Google Play). تظهر في «الفائزون» بحالة «بانتظار التسليم» حتى تؤكد تفعيلها'))),
       only('NOTHING', hint('خانة «حظ أوفر»: تظهر على العجلة ولا تمنح شيئاً.')),
       h('h4', { text: 'المظهر' }),
@@ -460,7 +459,7 @@
     });
     return h('div', { class: 'wgrid' },
       card('إعدادات عجلة الحظ', hint('المنطق كله في الخادم: التفعيل، التواريخ، عدد اللفات لكل فترة، وحدّ اللفات الإجمالي. المشاركات التي تمنحها من «تحكم فردي» تُستخدم بعد نفاد لفات الفترة. الطلب المكرَّر (نفس requestId) يُرجع النتيجة نفسها دون تسليم مرتين.'), form),
-      prizesManager('main', 'جوائز عجلة الحظ', 'كل الأنواع: نقاط مجانية، نقاط إضافية، VIP لعدد من الأيام، خصم على VIP، ترقية VIP، هدية مخصصة، أو «لا يوجد فوز». جوائز VIP تفعّل اشتراكاً حقيقياً بمزاياه. تغيير الاحتمال يسري على اللفة التالية.'),
+      prizesManager('main', 'جوائز عجلة الحظ', 'كل الأنواع: نقاط مجانية، نقاط إضافية، VIP لعدد من الأيام، ترقية VIP، هدية مخصصة، أو «لا يوجد فوز». جوائز VIP تفعّل اشتراكاً حقيقياً بمزاياه. تغيير الاحتمال يسري على اللفة التالية.'),
       statsCard('إحصاءات عجلة الحظ', '/admin/wheels/main/stats'),
       spinsCard({ title: 'سجل لفات عجلة الحظ', path: '/admin/wheels/main/spins', csv: '/admin/wheels/main/export.csv', csvName: 'tikboz-lucky-wheel.csv',
         cols: ['التاريخ', 'المستخدم', 'الجائزة', 'النوع', 'النقاط', 'لفة إضافية'],
@@ -574,7 +573,7 @@
     });
     return h('div', { class: 'wgrid' },
       card('إعدادات عجلة الإحالات', hint('عجلة مستقلة عن عجلة الحظ بجوائزها وسجلها. يحصل المستخدم على مشاركات كلما بلغ مستوى من الإحالات المؤهلة الحقيقية، وكل لفة تستهلك مشاركة واحدة. يبقى إجمالي الإحالات التاريخي محفوظاً.'), form),
-      prizesManager('referral', 'جوائز عجلة الإحالات', 'جوائز مستقلة تماماً عن عجلة الحظ: نقاط (5، 10، 50، 100…)، VIP لعدد من الأيام، خصم أو ترقية VIP، أو هدية مخصصة. لا يمكن تشغيل العجلة قبل إضافة جائزة مفعّلة واحدة على الأقل.'),
+      prizesManager('referral', 'جوائز عجلة الإحالات', 'جوائز مستقلة تماماً عن عجلة الحظ: نقاط (5، 10، 50، 100…)، VIP لعدد من الأيام، ترقية VIP، أو هدية مخصصة. لا يمكن تشغيل العجلة قبل إضافة جائزة مفعّلة واحدة على الأقل.'),
       statsCard('إحصاءات عجلة الإحالات', '/admin/wheels/referral/stats', s => [kpi('دعوات مستهلكة', fmt(s.totalInvitesConsumed)), kpi('دعوات مؤهلة', fmt(s.invites && s.invites.QUALIFIED)), kpi('دعوات معلّقة', fmt(s.invites && s.invites.PENDING)), kpi('دعوات مرفوضة', fmt(s.invites && s.invites.REJECTED))]),
       spinsCard({ title: 'سجل لفات عجلة الإحالات', path: '/admin/wheels/referral/spins', csv: '/admin/wheels/referral/export.csv', csvName: 'tikboz-referral-wheel.csv',
         cols: ['التاريخ', 'المستخدم', 'الجائزة', 'النقاط', 'دعوات مستهلكة', 'الجولة'],
@@ -594,7 +593,7 @@
     const custom = h('button', { type: 'button', class: 'primary', 'data-act': 'new-offer', on: { click: async () => { if (await prizeEditor(where.value, null, { isOffer: true, type: 'VIP_DAYS', color: '#F5B300', icon: '👑' })) { toast('تمت إضافة العرض', 'success'); render(); } } } }, '＋ عرض مخصص');
     const heads = ['العرض', 'العجلة', 'النوع والقيمة', 'الاحتمال', 'الكمية / الفائزون', 'الفترة والفئة', 'الحالة', ''];
     return h('div', { class: 'wgrid' },
-      card('💎 إنشاء عرض VIP', hint('العروض جوائز على العجلة تمنح اشتراك VIP حقيقياً، أو خصماً على باقة، أو ترقية مجانية. حدّد لكل عرض: الاسم والوصف والصورة، النوع والقيمة، الباقة، تاريخ البداية والنهاية، الكمية، الحد الأقصى للفائزين، الاحتمال، والفئة المؤهلة (الجميع، VIP، غير VIP، أو مستخدمون محددون). القوالب تملأ النموذج فقط؛ لا يُنشأ شيء قبل الحفظ.'),
+      card('💎 إنشاء عرض VIP', hint('العروض جوائز على العجلة تمنح VIP مجاناً لعدد من الأيام أو ترقية مجانية. حدّد لكل عرض: الاسم والوصف والصورة، النوع والقيمة، الباقة، تاريخ البداية والنهاية، الكمية، الحد الأقصى للفائزين، الاحتمال، والفئة المؤهلة (الجميع، VIP، غير VIP، أو مستخدمون محددون). القوالب تملأ النموذج فقط؛ لا يُنشأ شيء قبل الحفظ.'),
         h('div', { class: 'wline' }, where), h('div', { class: 'wpresets' }, presets, custom)),
       card('العروض الحالية', table(heads, prizeRows(offers, () => render(), true), 'لا توجد عروض VIP بعد', 'wprize-table')),
       card('جوائز VIP الأخرى على العجلتين', table(heads, prizeRows(vipPrizes, () => render(), true), 'لا توجد', 'wprize-table')),
@@ -793,7 +792,7 @@
       } catch (e) { if (mine === pSeq) pSel.replaceChildren(h('option', { value: '', text: (e && e.message) || 'تعذّر تحميل الجوائز' })); }
     };
     pW.addEventListener('change', fillPrizes); fillPrizes();
-    const fPrize = grantForm(u, 'PRIZE', '🎁 منح جائزة أو عرض', 'تُسلَّم الجائزة كما لو فاز بها (VIP حقيقي، خصم، نقاط، أو هدية بانتظار التسليم)، وتُحسب من كميتها وحدّ فائزيها.',
+    const fPrize = grantForm(u, 'PRIZE', '🎁 منح جائزة أو عرض', 'تُسلَّم الجائزة كما لو فاز بها (VIP حقيقي، نقاط، أو هدية بانتظار التسليم)، وتُحسب من كميتها وحدّ فائزيها.',
       [fld('العجلة', pW), fld('الجائزة', pSel)],
       () => { const p = pList.find(x => x.id === pSel.value); if (!p) throw new Error('اختر جائزة.'); return { kind: p.isOffer ? 'OFFER' : 'PRIZE', wheel: pW.value, prizeId: p.id }; },
       b => 'منح «' + ((pList.find(x => x.id === b.prizeId) || {}).label || '') + '»', reload);

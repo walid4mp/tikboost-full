@@ -94,16 +94,16 @@ async function seed() {
   const P = F.prizes;
   P.pts = await mkPrize('LUCKY', { label: '50 نقطة', type: 'POINTS', points: 50n, color: '#ff3b5c', sortOrder: 1 });
   P.vip = await mkPrize('LUCKY', { label: 'VIP 7 أيام', type: 'VIP_DAYS', vipDays: 7, existingVipPolicy: 'ADD_TO_END', color: '#f5b300', sortOrder: 2, isOffer: true, icon: '👑' });
-  P.disc = await mkPrize('LUCKY', { label: 'خصم 20% على VIP', type: 'VIP_DISCOUNT', discountPct: 20, rewardValidDays: 30, color: '#2d7bff', sortOrder: 3, isOffer: true });
+  P.offer = await mkPrize('LUCKY', { label: 'عرض 500 نقطة', type: 'BONUS_POINTS', points: 500n, color: '#2d7bff', sortOrder: 3, isOffer: true });
   P.gift = await mkPrize('LUCKY', { label: 'إطار ذهبي', type: 'CUSTOM', giftText: 'إطار ذهبي لصورة الملف داخل التطبيق', color: '#22c55e', sortOrder: 4 });
   P.none = await mkPrize('LUCKY', { label: 'حظ أوفر', type: 'NOTHING', color: '#555555', sortOrder: 5 });
   const spinLucky = async (from, to) => { for (let i = from; i <= to; i += 1) await lucky.spin(F.users[i - 1].id, { requestId: rid(), features: V2 }); }; // eslint-disable-line no-await-in-loop
   await only('LUCKY', P.pts); await spinLucky(1, 20);   // 20 × 50 points
   await only('LUCKY', P.vip); await spinLucky(21, 22);  // 2 real VIP subscriptions
   await only('LUCKY', P.gift); await spinLucky(23, 24); // 2 custom gifts waiting for delivery
-  await only('LUCKY', P.disc); await spinLucky(25, 25); // 1 active VIP discount
+  await only('LUCKY', P.offer); await spinLucky(25, 25); // 1 free points offer
   await only('LUCKY', P.none); await spinLucky(26, 26); // "better luck": nothing delivered
-  await setOdds('LUCKY', [[P.pts, 7000], [P.vip, 500], [P.disc, 500], [P.gift, 500], [P.none, 1500]]);
+  await setOdds('LUCKY', [[P.pts, 7000], [P.vip, 500], [P.offer, 500], [P.gift, 500], [P.none, 1500]]);
   // ---- referral wheel: its own prizes and levels 3 -> 1, 5 -> 1, 10 -> 3, 20 -> 5 (repeating)
   const RP = F.refPrizes;
   RP.ten = await mkPrize('REFERRAL', { label: '10 نقاط', type: 'POINTS', points: 10n, sortOrder: 1, color: '#22c55e' });
@@ -199,7 +199,7 @@ function createReal() {
         // the panel asks the server who the admin is and what it may do (the real handler, behind the same chain)
         if (req.method === 'GET' && p === '/admin/me') return await runChain([PREFIX[0], PREFIX[1], adminV16.me], req, res);
         // the rest of the panel: empty, truthful answers (this harness is about «إدارة العجلات»)
-        if (req.method === 'GET' && p === '/admin/stats') return res.json({ success: true, stats: { users: 0, activeUsers: { day: 0, days7: 0, days30: 0 }, payingUsers: 0, revenueCents: 0, purchases: { period: 0, pending: 0 } } });
+        if (req.method === 'GET' && p === '/admin/stats') return res.json({ success: true, stats: { users: 0, activeUsers: { day: 0, days7: 0, days30: 0 } } });
         if (req.method === 'GET' && p === '/admin/stats/chart') return res.json({ success: true, series: [] });
         if (req.method === 'GET' && /^\/admin\//.test(p)) return res.json({ success: true, items: [], total: 0 });
         return res.status(404).json({ success: false, message: 'not found' });

@@ -1,5 +1,5 @@
 /* TIKBOZ v1.6 admin sections: maintenance & updates, points (individual + group + ledger + "+5" rule),
-   referrals, VIP subscribers & plans, payments, e-mail center, legal links, audit log.
+   referrals, free VIP holders & periods, e-mail center, legal links, audit log.
    Thin client: the SERVER enforces permissions, validation, idempotency and the audit log. */
 (function () {
   'use strict';
@@ -41,7 +41,7 @@
   }
 
   /* ================================================================ MAINTENANCE & UPDATES */
-  const FEATURE_LABELS = { signup: 'التسجيل', tasks: 'المهام', campaigns: 'الحملات', purchases: 'الشراء', wheel: 'العجلات', rewards: 'المكافآت', referrals: 'الإحالات', vip: 'VIP', offers: 'العروض' };
+  const FEATURE_LABELS = { signup: 'التسجيل', tasks: 'المهام', campaigns: 'الحملات', wheel: 'العجلات', rewards: 'المكافآت', referrals: 'الإحالات', vip: 'VIP' };
 
   async function loadMaintenance() {
     const root = page('maintenance');
@@ -215,8 +215,6 @@
         <div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>القيمة</th><th>قبل</th><th>بعد</th><th>السبب</th><th>المشرف</th></tr></thead><tbody>
         ${p.logs.map((l) => `<tr><td>${dt(l.createdAt)}</td><td>${e(l.kind || l.reason)}</td><td class="${String(l.delta).startsWith('-') ? 'err' : ''}">${e(l.delta)}</td><td>${e(l.balanceBefore ?? '—')}</td><td>${e(l.balanceAfter)}</td><td>${e(l.note || '')}</td><td>${e(l.actor ? l.actor.name || l.actor.email || l.actor.id : '—')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">لا توجد عمليات</td></tr>'}</tbody></table></div>
         ${(p.lots || []).length ? `<h4>النقاط المؤقتة</h4><div class="table-wrap"><table><thead><tr><th>مُنحت</th><th>الكمية</th><th>المتبقي</th><th>تنتهي</th><th>الحالة</th></tr></thead><tbody>${p.lots.map((l) => `<tr><td>${dt(l.createdAt)}</td><td>${num(l.amount)}</td><td>${num(l.remaining)}</td><td>${dt(l.expiresAt)}</td><td>${statusBadge(l.status)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-        <h4>سجل الشراء</h4>
-        <div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>الطريقة</th><th>النقاط</th><th>الحالة</th></tr></thead><tbody>${p.purchases.map((x) => `<tr><td>${dt(x.createdAt)}</td><td>${e(x.method)}</td><td>${num(x.pointsGiven)}</td><td>${statusBadge(x.status)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">لا يوجد</td></tr>'}</tbody></table></div>
       </div>`;
       $$('[data-quick]', box).forEach((b) => b.addEventListener('click', () => { $('#pType', box).value = 'GRANT'; $('#pAmount', box).value = b.dataset.quick; $('#pReason', box).focus(); }));
       $('#pApply', box).addEventListener('click', (ev) => busy(ev.target, async () => {
@@ -438,11 +436,11 @@
   }
 
   /* ================================================================ VIP */
-  const VIP_SRC = { PLAY: '▶️ Google Play (مدفوع)', LUCKY_WHEEL: '🎡 عجلة الحظ', REFERRAL_WHEEL: '🤝 عجلة الإحالات', ADMIN: '🛠️ منح إداري', LEGACY_MANUAL: '💳 دفع يدوي قديم', LEGACY: 'قديم' };
+  const VIP_SRC = { PLAY: '🕘 فترة سابقة', LUCKY_WHEEL: '🎡 عجلة الحظ', REFERRAL_WHEEL: '🤝 عجلة الإحالات', ADMIN: '🛠️ منح إداري', LEGACY_MANUAL: '🕘 فترة سابقة', LEGACY: 'قديم' };
   async function loadVipAdmin() {
     const root = page('vipAdmin');
-    root.innerHTML = `<div class="v16-tabs"><button class="active" data-vtab="subs">المشتركون</button><button data-vtab="plans">الباقات والمكافآت</button></div>
-      <div data-vpane="subs"><div class="toolbar"><select id="vFilter"><option value="active">النشطون</option><option value="expiring">تنتهي خلال 7 أيام</option><option value="expired">المنتهية</option><option value="suspended">الموقوفة</option><option value="all">الكل</option></select><select id="vSource" aria-label="مصدر VIP"><option value="">كل المصادر</option><option value="PLAY">▶️ مدفوع عبر Google Play</option><option value="REWARD">🎡 جائزة عجلة (الحظ/الإحالات)</option><option value="LUCKY_WHEEL">🎡 عجلة الحظ</option><option value="REFERRAL_WHEEL">🤝 عجلة الإحالات</option><option value="ADMIN">🛠️ منح إداري</option><option value="LEGACY_MANUAL">💳 دفع يدوي قديم</option></select><input id="vQ" placeholder="بحث بالبريد / الاسم / ID"><button class="primary" id="vGo">عرض</button><button id="vGrant">منح VIP لمستخدم</button></div><div id="vList"></div></div>
+    root.innerHTML = `<div class="v16-tabs"><button class="active" data-vtab="subs">المشتركون</button><button data-vtab="plans">مُدد VIP والمكافآت</button></div>
+      <div data-vpane="subs"><div class="toolbar"><select id="vFilter"><option value="active">النشطون</option><option value="expiring">تنتهي خلال 7 أيام</option><option value="expired">المنتهية</option><option value="suspended">الموقوفة</option><option value="all">الكل</option></select><select id="vSource" aria-label="مصدر VIP"><option value="">كل المصادر</option><option value="REWARD">🎡 جائزة عجلة (الحظ/الإحالات)</option><option value="LUCKY_WHEEL">🎡 عجلة الحظ</option><option value="REFERRAL_WHEEL">🤝 عجلة الإحالات</option><option value="ADMIN">🛠️ منح إداري</option><option value="LEGACY_MANUAL">🕘 فترة سابقة</option></select><input id="vQ" placeholder="بحث بالبريد / الاسم / ID"><button class="primary" id="vGo">عرض</button><button id="vGrant">منح VIP لمستخدم</button></div><div id="vList"></div></div>
       <div data-vpane="plans" class="hidden"></div>`;
     $$('[data-vtab]', root).forEach((b) => b.addEventListener('click', () => {
       $$('[data-vtab]', root).forEach((x) => x.classList.toggle('active', x === b));
@@ -451,8 +449,7 @@
     }));
     const list = () => busy($('#vGo', root), async () => {
       const r = await api(`/admin/vip/subscribers?filter=${$('#vFilter', root).value}&source=${encodeURIComponent($('#vSource', root).value)}&q=${encodeURIComponent($('#vQ', root).value.trim())}`);
-      const gp = (g) => (g ? `<br><small class="muted">${e(g.state || '')}${g.autoRenewing ? ' • تجديد تلقائي' : g.state ? ' • بلا تجديد' : ''}</small>` : '');
-      $('#vList', root).innerHTML = `<div class="muted">${num(r.total)} مشترك</div><div class="table-wrap card"><table><thead><tr><th>المستخدم</th><th>الباقة</th><th>المصدر</th><th>ينتهي</th><th>المتبقي</th><th></th></tr></thead><tbody>${r.items.map((u) => `<tr><td>${e(u.name)} ${u.active ? '👑' : ''}<br><small dir="ltr" class="muted">${e(u.email)}</small></td><td>${e(u.vipPlanKey || '—')}</td><td>${e(VIP_SRC[u.source] || u.source || '—')}${(u.sources || []).length > 1 ? `<br><small class="muted">${u.sources.map((x) => e(VIP_SRC[x] || x)).join(' + ')}</small>` : ''}${gp(u.googlePlay)}</td><td>${dt(u.vipProUntil)}</td><td>${u.active ? `${u.daysLeft} يوم` : '—'}</td><td><button class="act" data-vu="${e(u.id)}">إدارة</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">لا يوجد</td></tr>'}</tbody></table></div>`;
+      $('#vList', root).innerHTML = `<div class="muted">${num(r.total)} مشترك</div><div class="table-wrap card"><table><thead><tr><th>المستخدم</th><th>الباقة</th><th>المصدر</th><th>ينتهي</th><th>المتبقي</th><th></th></tr></thead><tbody>${r.items.map((u) => `<tr><td>${e(u.name)} ${u.active ? '👑' : ''}<br><small dir="ltr" class="muted">${e(u.email)}</small></td><td>${e(u.vipPlanKey || '—')}</td><td>${e(VIP_SRC[u.source] || u.source || '—')}${(u.sources || []).length > 1 ? `<br><small class="muted">${u.sources.map((x) => e(VIP_SRC[x] || x)).join(' + ')}</small>` : ''}</td><td>${dt(u.vipProUntil)}</td><td>${u.active ? `${u.daysLeft} يوم` : '—'}</td><td><button class="act" data-vu="${e(u.id)}">إدارة</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">لا يوجد</td></tr>'}</tbody></table></div>`;
       $$('[data-vu]', root).forEach((b) => b.addEventListener('click', () => vipUserModal(b.dataset.vu)));
     });
     $('#vGo', root).addEventListener('click', list);
@@ -476,13 +473,8 @@
         <div class="row-2"><label>البداية<input id="vaStart" type="datetime-local"></label><label>النهاية<input id="vaEnd" type="datetime-local"></label></div>
         <label>السبب / ملاحظة<input id="vaNote"></label>
         <div class="btn-row"><button class="primary" id="vaGo">تنفيذ</button></div>
-        <p class="muted">ملاحظة: إلغاء أو إيقاف VIP هنا يوقف المزايا داخل TIKBOZ فقط. اشتراك Google Play المدفوع يُلغيه المستخدم من متجر Play (أو يُسترجع من Play Console)، وتصل الحالة تلقائياً (إشعارات RTDN إن كانت مهيّأة، ومزامنة الخادم كل 30 دقيقة قرب التجديد) أو بزر «مزامنة مع Google».</p>
+        <p class="muted">VIP مجاني: يُمنح من العجلات أو من الإدارة فقط. إلغاؤه أو إيقافه هنا يوقف مزاياه فوراً.</p>
         <h4>السجل</h4><div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>المصدر</th><th>الحالة</th><th>من</th><th>إلى</th><th>الطريقة</th></tr></thead><tbody>${v.history.map((h) => `<tr><td>${dt(h.createdAt)}</td><td>${e(h.kind || '—')}</td><td>${e(VIP_SRC[h.source] || h.source || '—')}${h.storeState ? `<br><small class="muted">${e(h.storeState)}</small>` : ''}</td><td>${statusBadge(h.status)}</td><td>${dt(h.startsAt)}</td><td>${dt(h.expiresAt)}</td><td>${e(h.method)}${h.method === 'google_play' ? `<br><button class="act" data-gpsync="${e(h.id)}">مزامنة مع Google</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">لا يوجد</td></tr>'}</tbody></table></div></div>`, (body, close) => {
-        // v1.9: re-read a Google Play subscription now (renewal, cancellation, expiry)
-        $$('[data-gpsync]', body).forEach((b) => b.addEventListener('click', (ev) => busy(ev.target, async () => {
-          const r = await api(`/admin/payments/play-subscriptions/${encodeURIComponent(b.dataset.gpsync)}/sync`, { method: 'POST', body: {} });
-          note(`Google Play: ${r.storeState || r.status || 'تمت المزامنة'}`, 'success'); close(); vipUserModal(id);
-        })));
         $('#vaGo', body).addEventListener('click', (ev) => busy(ev.target, async () => {
           const action = $('#vaAction', body).value;
           const payload = { action, planKey: $('#vaPlan', body).value || null, days: Number($('#vaDays', body).value), note: $('#vaNote', body).value, reason: $('#vaNote', body).value,
@@ -500,24 +492,23 @@
     try {
       const s = await api('/admin/vip/settings'); const v = s.vipPro; const rw = v.rewards || {};
       const row = (p, i) => `<div class="card v16-plan" data-i="${i}">
-        <div class="grid-3"><label>المفتاح<input data-f="key" value="${e(p.key)}" dir="ltr"></label><label>الاسم<input data-f="name" value="${e(p.name)}"></label><label>معرّف Google Play<input data-f="productId" value="${e(p.productId || p.key)}" dir="ltr"></label></div>
-        <div class="grid-3"><label>السعر (سنت)<input data-f="priceCents" type="number" min="1" value="${p.priceCents}"></label><label>المدة (أيام)<input data-f="durationDays" type="number" min="1" value="${p.durationDays}"></label>
+        <div class="grid-3"><label>المفتاح<input data-f="key" value="${e(p.key)}" dir="ltr"></label><label>الاسم<input data-f="name" value="${e(p.name)}"></label><span></span></div>
+        <div class="grid-3"><label>المدة (أيام)<input data-f="durationDays" type="number" min="1" value="${p.durationDays}"></label>
           <label>النوع<select data-f="period">${['WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY', 'CUSTOM'].map((x) => `<option ${p.period === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
         <div class="grid-3"><label>نقاط إضافية لكل مهمة<input data-f="bonusPerTask" type="number" min="0" value="${p.bonusPerTask}"></label><label>الأيقونة<input data-f="icon" value="${e(p.icon || '👑')}"></label><label>اللون<input data-f="color" type="color" value="${e(p.color || '#F5B300')}"></label></div>
-        <div class="grid-3"><label>الترتيب<input data-f="sortOrder" type="number" value="${p.sortOrder}"></label><label>خصم %<input data-f="discountPct" type="number" min="0" max="90" value="${p.discountPct || 0}"></label><label>شارة العرض<input data-f="badge" value="${e(p.badge || '')}"></label></div>
+        <div class="grid-3"><label>الترتيب<input data-f="sortOrder" type="number" value="${p.sortOrder}"></label><label>شارة العرض<input data-f="badge" value="${e(p.badge || '')}"></label></div>
         <label>المزايا (سطر لكل ميزة)<textarea data-f="perks" rows="2">${e((p.perks || []).join('\n'))}</textarea></label>
-        <label>منتجات Google Play المخفّضة لجوائز «خصم VIP» (سطر لكل خصم: النسبة=معرّف المنتج، مثال 20=vip_month_20off)<textarea data-f="discountProducts" rows="2" dir="ltr">${e(Object.keys(p.discountProducts || {}).map((k) => `${k}=${p.discountProducts[k]}`).join('\n'))}</textarea></label>
         <div class="btn-row"><label class="v16-check"><input type="checkbox" data-f="enabled" ${p.enabled !== false ? 'checked' : ''}> مفعّلة</label><button type="button" class="act danger" data-del="${i}">حذف</button></div></div>`;
       let plans = (v.plans || []).slice();
       const draw = () => {
-        root.innerHTML = `<div class="card form-card"><h3>إعدادات VIP</h3><div class="grid-3"><label class="v16-check"><input type="checkbox" id="vsEnabled" ${v.enabled !== false ? 'checked' : ''}> تفعيل VIP</label><label>العملة<input id="vsCur" value="${e(v.currency || 'USD')}"></label><span></span></div>
+        root.innerHTML = `<div class="card form-card"><h3>إعدادات VIP</h3><div class="grid-3"><label class="v16-check"><input type="checkbox" id="vsEnabled" ${v.enabled !== false ? 'checked' : ''}> تفعيل VIP</label><span class="muted">VIP مجاني بالكامل (لا يُباع)</span><span></span></div>
           <h4>مكافآت VIP (0 = معطّلة)</h4><div class="grid-3"><label>يومية<input id="vsDaily" type="number" min="0" value="${rw.dailyPoints || 0}"></label><label>عند تسجيل الدخول (مرة يومياً)<input id="vsLogin" type="number" min="0" value="${rw.loginPoints || 0}"></label><label>عند التجديد<input id="vsRenew" type="number" min="0" value="${rw.renewalPoints || 0}"></label><label>هدية عند المنح الإداري<input id="vsGift" type="number" min="0" value="${rw.grantGiftPoints || 0}"></label></div></div>
           <div id="vsPlans">${plans.map(row).join('')}</div>
-          <div class="btn-row"><button id="vsAdd" type="button">+ باقة جديدة</button><button class="primary" id="vsSave">حفظ الكل</button></div>`;
+          <div class="btn-row"><button id="vsAdd" type="button">+ مدة جديدة</button><button class="primary" id="vsSave">حفظ الكل</button></div>`;
         $$('[data-del]', root).forEach((b) => b.addEventListener('click', () => { if (confirm('حذف الباقة؟ المشتركون الحاليون يحتفظون باشتراكهم.')) { plans = readPlans(); plans.splice(Number(b.dataset.del), 1); draw(); } }));
-        $('#vsAdd', root).addEventListener('click', () => { plans = readPlans(); plans.push({ key: `vip_${Date.now().toString(36)}`, name: 'VIP', priceCents: 499, durationDays: 30, bonusPerTask: 25, enabled: true, sortOrder: plans.length, period: 'MONTHLY', perks: [] }); draw(); });
+        $('#vsAdd', root).addEventListener('click', () => { plans = readPlans(); plans.push({ key: `vip_${Date.now().toString(36)}`, name: 'VIP', durationDays: 30, bonusPerTask: 25, enabled: true, sortOrder: plans.length, period: 'MONTHLY', perks: [] }); draw(); });
         $('#vsSave', root).addEventListener('click', (ev) => busy(ev.target, async () => {
-          const body = { enabled: $('#vsEnabled', root).checked, currency: $('#vsCur', root).value.trim() || 'USD', rewards: { dailyPoints: Number($('#vsDaily', root).value), loginPoints: Number($('#vsLogin', root).value), renewalPoints: Number($('#vsRenew', root).value), grantGiftPoints: Number($('#vsGift', root).value) }, plans: readPlans() };
+          const body = { enabled: $('#vsEnabled', root).checked, rewards: { dailyPoints: Number($('#vsDaily', root).value), loginPoints: Number($('#vsLogin', root).value), renewalPoints: Number($('#vsRenew', root).value), grantGiftPoints: Number($('#vsGift', root).value) }, plans: readPlans() };
           await api('/admin/vip/settings', { method: 'PUT', body }); note('تم حفظ VIP', 'success'); renderVipPlans(root);
         }));
       };
@@ -525,11 +516,6 @@
         const o = {};
         $$('[data-f]', card).forEach((el) => {
           const f = el.dataset.f;
-          if (f === 'discountProducts') {
-            // "20=vip_month_20off" per line -> { "20": "vip_month_20off" } (the server validates the % and the product id)
-            o[f] = {}; el.value.split('\n').map((x) => x.trim()).filter(Boolean).forEach((line) => { const [k, v] = line.split('=').map((x) => (x || '').trim()); if (k && v) o[f][k] = v; });
-            return;
-          }
           o[f] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : f === 'perks' ? el.value.split('\n').map((x) => x.trim()).filter(Boolean) : el.value.trim();
         });
         return o;
@@ -539,53 +525,6 @@
   }
 
   /* ================================================================ PAYMENTS */
-  async function loadPaymentsV16() {
-    const root = page('paymentsV16');
-    root.innerHTML = `<div class="v16-tabs"><button class="active" data-ptab="tx">سجل المعاملات</button><button data-ptab="methods">Google Play Billing</button><button data-ptab="events">إشعارات Google Play (RTDN)</button></div>
-      <div data-ppane="tx"><div class="toolbar"><select id="txStatus"><option value="">كل الحالات</option>${['PENDING', 'APPROVED', 'FAILED', 'CANCELLED', 'REJECTED', 'REFUNDED'].map((x) => `<option>${x}</option>`).join('')}</select><input id="txQ" placeholder="بحث: بريد / رقم المعاملة / مرجع المزود"><button class="primary" id="txGo">عرض</button></div><div id="txBox"></div></div>
-      <div data-ppane="methods" class="hidden"></div><div data-ppane="events" class="hidden"></div>`;
-    $$('[data-ptab]', root).forEach((b) => b.addEventListener('click', () => {
-      $$('[data-ptab]', root).forEach((x) => x.classList.toggle('active', x === b));
-      $$('[data-ppane]', root).forEach((p) => p.classList.toggle('hidden', p.dataset.ppane !== b.dataset.ptab));
-      if (b.dataset.ptab === 'methods') renderPaymentMethods($('[data-ppane="methods"]', root));
-      if (b.dataset.ptab === 'events') renderPaymentEvents($('[data-ppane="events"]', root));
-    }));
-    const go = () => busy($('#txGo', root), async () => {
-      const qs = new URLSearchParams(); if ($('#txStatus', root).value) qs.set('status', $('#txStatus', root).value); if ($('#txQ', root).value.trim()) qs.set('q', $('#txQ', root).value.trim());
-      const r = await api(`/admin/payments/transactions?${qs}`);
-      $('#txBox', root).innerHTML = `<div class="muted">${num(r.total)} معاملة — لا تُضاف النقاط إلا عند الحالة «APPROVED» (مدفوع) بعد التحقق.</div><div class="table-wrap card"><table><thead><tr><th>التاريخ</th><th>المعرّف</th><th>المستخدم</th><th>الباقة</th><th>السعر</th><th>الطريقة</th><th>النقاط</th><th>الحالة</th><th>مرجع المزود</th><th></th></tr></thead><tbody>${r.items.map((p) => `<tr><td>${dt(p.createdAt)}</td><td><small dir="ltr">${e(p.id.slice(0, 8))}</small></td><td>${e(p.user ? p.user.email : '')}</td><td>${e(p.package ? p.package.name : '')}</td><td>${e(p.price)} ${e(p.currency)}</td><td>${e(p.method)}</td><td>${num(p.pointsGiven)}</td><td>${statusBadge(p.status)}</td><td><small dir="ltr">${e(p.providerRef || p.transactionId || '—')}</small></td><td>${p.status === 'PENDING' ? `<button class="act success" data-pa="APPROVE" data-id="${e(p.id)}">اعتماد</button><button class="act danger" data-pa="REJECT" data-id="${e(p.id)}">رفض</button>` : ''}${p.status === 'APPROVED' ? `<button class="act warn" data-pa="REFUND" data-id="${e(p.id)}">استرجاع</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">لا يوجد</td></tr>'}</tbody></table></div>`;
-      $$('[data-pa]', root).forEach((b) => b.addEventListener('click', () => busy(b, async () => {
-        const action = b.dataset.pa; const body = { action };
-        if (action === 'APPROVE' && !confirm('اعتماد الدفع وإضافة النقاط؟ تأكد من وصول المبلغ فعلاً.')) return;
-        if (action === 'REJECT') { body.reason = prompt('سبب الرفض') || ''; }
-        if (action === 'REFUND') { body.reason = prompt('سبب الاسترجاع') || ''; const t = prompt('سيتم سحب نقاط الشراء من المستخدم. اكتب REFUND للتأكيد'); if (t !== 'REFUND') return; body.confirm = 'REFUND'; }
-        const r2 = await api(`/admin/payments/transactions/${b.dataset.id}/action`, { method: 'POST', body });
-        note(action === 'REFUND' ? `تم الاسترجاع: سُحبت ${r2.reversed} نقطة${r2.shortfall !== '0' ? ` (عجز ${r2.shortfall})` : ''}` : 'تم', 'success'); go();
-      })));
-    });
-    $('#txGo', root).addEventListener('click', go); go();
-  }
-
-  /** v1.8: Google Play Billing is the only payment method — server status only (secrets never leave the server). */
-  async function renderPaymentMethods(root) {
-    root.innerHTML = '<div class="muted">…</div>';
-    try {
-      const r = await api('/admin/payments/methods'); const gp = r.providers.google_play; const rt = gp.rtdn || {};
-      root.innerHTML = `<div class="card"><h3>Google Play Billing — طريقة الدفع الوحيدة</h3><div class="warn-list">
-        <div class="warn-item ${gp.configured ? 'info' : 'error'}">التحقق من المشتريات عبر Google Play Developer API: ${gp.configured ? 'مهيّأ' : 'غير مهيّأ — أضف GOOGLE_PLAY_SERVICE_ACCOUNT_JSON في Render'} (<span dir="ltr">${e(gp.packageName)}</span>)</div>
-        <div class="warn-item ${rt.configured ? 'info' : 'warn'}">الإشعارات الفورية (RTDN): ${rt.configured ? `مهيّأة (${e(rt.mode)})` : 'غير مهيّأة — اضبط GOOGLE_PLAY_RTDN_AUDIENCE أو GOOGLE_PLAY_RTDN_TOKEN'} — نقطة الاستقبال: <span dir="ltr">${e(rt.endpoint || '')}</span></div></div>
-        <p class="muted">النقاط تُضاف وVIP يُفعَّل فقط بعد أن يؤكد Google Play عملية الشراء على الخادم. التجديد والإلغاء والتعليق والاسترداد تصل عبر RTDN ويُعاد التحقق منها من Google دائماً.</p>
-        <p class="muted">أُزيلت: ${(r.removed || []).map((k) => `<code>${e(k)}</code>`).join(' ')} — سجلاتها القديمة باقية في «سجل المعاملات».</p></div>`;
-    } catch (err) { root.innerHTML = `<div class="result-box bad">${e(err.message)}</div>`; }
-  }
-
-  async function renderPaymentEvents(root) {
-    try {
-      const r = await api('/admin/payments/events');
-      root.innerHTML = `<div class="muted">كل إشعار من Google Play يُسجَّل مرة واحدة (معرّف الرسالة)، ولا يُعالج إلا بعد التحقق من مصدره وإعادة قراءة الحالة من Google.</div><div class="table-wrap card"><table><thead><tr><th>التاريخ</th><th>المزود</th><th>الحدث</th><th>النوع</th><th>الحالة</th><th>الطلب</th><th>الخطأ</th></tr></thead><tbody>${r.items.map((x) => `<tr><td>${dt(x.createdAt)}</td><td>${e(x.provider)}</td><td><small dir="ltr">${e(x.eventId)}</small></td><td>${e(x.type)}</td><td>${statusBadge(x.status)}</td><td><small dir="ltr">${e((x.purchaseId || '').slice(0, 8))}</small></td><td>${e(x.error || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">لا يوجد</td></tr>'}</tbody></table></div>`;
-    } catch (err) { root.innerHTML = `<div class="result-box bad">${e(err.message)}</div>`; }
-  }
-
   /* ================================================================ E-MAIL CENTER */
   async function loadEmailCenter() {
     const root = page('emailCenter');
@@ -642,8 +581,8 @@
   }
 
   /* ================================================================ registry */
-  const LOADERS = { maintenance: loadMaintenance, points: loadPoints, referralsAdmin: loadReferralsAdmin, vipAdmin: loadVipAdmin, paymentsV16: loadPaymentsV16, emailCenter: loadEmailCenter, legalLinks: loadLegalLinks, audit: loadAudit };
-  const TITLES = { maintenance: 'الصيانة والتحديثات', points: 'إدارة النقاط', referralsAdmin: 'إدارة الإحالات', vipAdmin: 'إدارة VIP', paymentsV16: 'المدفوعات والمعاملات', emailCenter: 'البريد الإلكتروني', legalLinks: 'الخصوصية والشروط', audit: 'سجل التدقيق' };
+  const LOADERS = { maintenance: loadMaintenance, points: loadPoints, referralsAdmin: loadReferralsAdmin, vipAdmin: loadVipAdmin, emailCenter: loadEmailCenter, legalLinks: loadLegalLinks, audit: loadAudit };
+  const TITLES = { maintenance: 'الصيانة والتحديثات', points: 'إدارة النقاط', referralsAdmin: 'إدارة الإحالات', vipAdmin: 'إدارة VIP', emailCenter: 'البريد الإلكتروني', legalLinks: 'الخصوصية والشروط', audit: 'سجل التدقيق' };
   window.V16 = {
     load(name) { const f = LOADERS[name]; if (f) f(); },
     title(name) { return TITLES[name]; },

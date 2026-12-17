@@ -110,7 +110,7 @@ describe('admin panel — Wheel Management v1.7 (real browser, real controllers)
     assert.equal(await textOf(page, '#wheelsRoot .wtitle'), 'إدارة العجلات – Wheel Management');
     const cards = page.locator('#wBody > .wgrid > .wcard');
     assert.match(await cards.nth(0).innerText(), /عجلة الحظ[\s\S]*مفتوحة الآن/);
-    assert.deepEqual(await cards.nth(0).locator('.kpi-value').allInnerTexts(), ['26', '26', '1,000'], '26 players, 26 spins, 20 × 50 points');
+    assert.deepEqual(await cards.nth(0).locator('.kpi-value').allInnerTexts(), ['26', '26', '1,500'], '26 players, 26 spins, 20 × 50 points + one 500-point offer');
     const ref = await cards.nth(1).innerText();
     assert.match(ref, /قواعد المشاركة: 3 إحالة = 1 مشاركة · 5 إحالة = 1 مشاركة · 10 إحالة = 3 مشاركة · 20 إحالة = 5 مشاركة \(تتكرر\)/);
     assert.doesNotMatch(ref, /تُغلق: —/, 'an always-open wheel has no closing time');
@@ -182,21 +182,20 @@ describe('admin panel — Wheel Management v1.7 (real browser, real controllers)
     const newRow = page.locator('[data-prizes="main"] .wprize-table tbody tr[data-id="' + row.id + '"]');
     assert.match(await newRow.innerText(), /احتمالها 0%[\s\S]*فاز بها 0/, 'a 0 % prize is shown as not winnable');
     assert.match(await newRow.innerText(), /متبقٍ 10 من 10[\s\S]*0 من 10 فائز · 1 لكل مستخدم/);
-    // ---- VIP discount: its own fields; then edit it (the server keeps the type rules)
+    // ---- v2.0: no "VIP discount" type can be chosen (TIKBOZ sells nothing); a VIP upgrade has its own fields; then edit it
     await addBtn.click(); await M(page).waitFor();
-    await M(page).locator('[name=label]').fill('خصم 50%'); await M(page).locator('[name=type]').selectOption('VIP_DISCOUNT');
-    assert.deepEqual([await vis('discountPct'), await vis('rewardValidDays'), await vis('vipDays'), await vis('vipPlanKey')], [true, true, false, true]);
-    await M(page).locator('[data-chip="discountPct-50"]').click(); await M(page).locator('[name=rewardValidDays]').fill('14');
+    assert.equal(await M(page).locator('[name=type] option[value="VIP_DISCOUNT"]').count(), 0, 'no discount prize in the editor');
+    await M(page).locator('[name=label]').fill('ترقية VIP'); await M(page).locator('[name=type]').selectOption('VIP_UPGRADE');
+    assert.deepEqual([await vis('discountPct'), await vis('vipDays'), await vis('vipPlanKey')], [false, true, true]);
+    await M(page).locator('[name=vipDays]').fill('5');
     t = await toastAfter(page, () => page.click('.wmodal [data-act=submit]')); assert.equal(t.kind, 'success', t.text);
-    row = real.rows('wheelPrize').find((p) => p.label === 'خصم 50%'); assert.deepEqual([row.type, row.discountPct, row.rewardValidDays, row.vipDays], ['VIP_DISCOUNT', 50, 14, null]);
+    row = real.rows('wheelPrize').find((p) => p.label === 'ترقية VIP'); assert.deepEqual([row.type, row.vipDays, row.discountPct], ['VIP_UPGRADE', 5, null]);
     await rowCount(page, '[data-prizes="main"] .wprize-table tbody tr', 7);
     await page.locator('[data-prizes="main"] tr[data-id="' + row.id + '"] [data-act=edit]').click(); await M(page).waitFor();
-    assert.equal(await M(page).locator('[name=discountPct]').inputValue(), '50', 'the editor opens with the saved values');
-    await M(page).locator('[name=discountPct]').fill('95');
-    await page.click('.wmodal [data-act=submit]'); await alertIn(page, /نسبة الخصم \(1 – 90%\)/);
-    await M(page).locator('[name=discountPct]').fill('40');
+    assert.equal(await M(page).locator('[name=vipDays]').inputValue(), '5', 'the editor opens with the saved values');
+    await M(page).locator('[name=vipDays]').fill('10');
     t = await toastAfter(page, () => page.click('.wmodal [data-act=submit]')); assert.equal(t.kind, 'success');
-    assert.equal(real.rows('wheelPrize').find((p) => p.id === row.id).discountPct, 40);
+    assert.equal(real.rows('wheelPrize').find((p) => p.id === row.id).vipDays, 10);
     // ---- a custom gift needs its description; targeting an unknown user is refused BY THE SERVER, inside the dialog
     await addBtn.click(); await M(page).waitFor();
     await M(page).locator('[name=label]').fill('شارة ذهبية'); await M(page).locator('[name=type]').selectOption('CUSTOM');
@@ -434,11 +433,11 @@ describe('admin panel — Wheel Management v1.7 (real browser, real controllers)
     await page.waitForFunction(() => /👑 VIP حتى/.test(document.getElementById('ctlOut').textContent));
     // an offer of the lucky wheel, given directly (kind OFFER, counted in its stock)
     await form('PRIZE').locator('[name=wheel]').selectOption('LUCKY');
-    await page.waitForFunction((id) => !!document.querySelector('[data-grant="PRIZE"] option[value="' + id + '"]'), F.prizes.disc.id);
-    await form('PRIZE').locator('[name=prizeId]').selectOption(F.prizes.disc.id); await form('PRIZE').locator('[name=reason]').fill('عرض ترحيبي');
+    await page.waitForFunction((id) => !!document.querySelector('[data-grant="PRIZE"] option[value="' + id + '"]'), F.prizes.offer.id);
+    await form('PRIZE').locator('[name=prizeId]').selectOption(F.prizes.offer.id); await form('PRIZE').locator('[name=reason]').fill('عرض ترحيبي');
     await form('PRIZE').locator('[data-act=grant]').click(); t = await toastAfter(page, () => confirmYes(page)); assert.equal(t.kind, 'success', t.text);
     assert.equal(real.calls('POST', /\/grant$/).pop().body.kind, 'OFFER');
-    const coupon = real.rows('wheelReward').find((x) => x.userId === u.id && x.prizeType === 'VIP_DISCOUNT'); assert.deepEqual([coupon.status, coupon.isOffer, coupon.discountPct, coupon.source], ['ACTIVE', true, 20, 'ADMIN_GRANT']);
+    const offer = real.rows('wheelReward').find((x) => x.userId === u.id && x.prizeType === 'BONUS_POINTS'); assert.deepEqual([offer.status, offer.isOffer, offer.source], ['DELIVERED', true, 'ADMIN_GRANT']);
     const acts = real.rows('adminLog').filter((l) => l.target === u.id).map((l) => l.action).sort();
     assert.deepEqual(acts, ['WHEEL_GRANT_OFFER', 'WHEEL_GRANT_POINTS', 'WHEEL_GRANT_SPINS', 'WHEEL_GRANT_VIP'], 'each grant once in the audit log');
     await page.waitForFunction(() => document.querySelectorAll('#ctlOut .wwin-table tbody tr').length === 3);
@@ -565,7 +564,7 @@ describe('admin panel — Wheel Management v1.7 (real browser, real controllers)
     await tab(page, 'main', 'tap');
     assert.ok(await page.evaluate(() => { const w = document.querySelector('[data-prizes="main"] .table-wrap'); return w.scrollWidth > w.clientWidth; }), 'the prize table scrolls inside its card');
     const add = page.locator('.wcard:has([data-prizes="main"]) [data-act=add-prize]'); await add.scrollIntoViewIfNeeded(); await add.tap(); await M(page).waitFor();
-    for (const ty of ['VIP_DAYS', 'VIP_DISCOUNT', 'CUSTOM']) { await M(page).locator('[name=type]').selectOption(ty); const box = await page.locator('.wmodal .modal-card').boundingBox(); assert.ok(box.x >= 0 && box.x + box.width <= PHONE.width + 1, ty + ' dialog inside the screen: ' + JSON.stringify(box)); assert.ok(await overflow(page, PHONE.width) <= 0); }
+    for (const ty of ['VIP_DAYS', 'VIP_UPGRADE', 'CUSTOM']) { await M(page).locator('[name=type]').selectOption(ty); const box = await page.locator('.wmodal .modal-card').boundingBox(); assert.ok(box.x >= 0 && box.x + box.width <= PHONE.width + 1, ty + ' dialog inside the screen: ' + JSON.stringify(box)); assert.ok(await overflow(page, PHONE.width) <= 0); }
     await shot(page, 'v17-phone-editor');
     await page.locator('.wmodal [data-act=cancel]').tap(); assert.equal(await M(page).count(), 0);
     assert.deepEqual(errs, [], 'no errors on the phone');

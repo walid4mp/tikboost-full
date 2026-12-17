@@ -163,13 +163,13 @@ function switchPage(name) {
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('hidden', p.dataset.page !== name));
   document.getElementById('pageTitle').textContent = ({
     dashboard: 'الإحصائيات', users: 'المستخدمون', campaigns: 'الحملات',
-    purchases: 'المدفوعات', paymentSettings: 'الدفع (Google Play)', reports: 'البلاغات', notify: 'مركز الإشعارات', health: 'صحة النظام', commands: 'مركز الأوامر',
-    logs: 'سجلات الإدارة', rewards: 'الإعلانات والمكافآت', packages: 'الباقات', offers: 'العروض', adAnalytics: 'إحصائيات الإعلانات', vip: 'VIP PRO', admins: 'إدارة المدراء', passwordResets: 'استعادة كلمات المرور', wheels: 'إدارة العجلات والمسابقات',
+    reports: 'البلاغات', notify: 'مركز الإشعارات', health: 'صحة النظام', commands: 'مركز الأوامر',
+    logs: 'سجلات الإدارة', rewards: 'الإعلانات والمكافآت', adAnalytics: 'إحصائيات الإعلانات', vip: 'منح VIP مجاناً', admins: 'إدارة المدراء', passwordResets: 'استعادة كلمات المرور', wheels: 'إدارة العجلات والمسابقات',
   })[name] || window.V16?.title(name) || '';
   if (window.V16?.title(name)) { window.V16.load(name); if (window.innerWidth <= 980) sidebar.classList.remove('open'); return; }
   ({ dashboard: loadDashboard, users: loadUsers, campaigns: loadCampaigns,
-     purchases: loadPurchases, paymentSettings: loadPaymentSettings, reports: loadReports, notify: loadNotify,
-     logs: loadLogs, rewards: loadRewardsAdmin, packages: loadPackages, offers: loadOffers, adAnalytics: loadAdAnalytics, vip: loadVip, admins: loadAdmins, passwordResets: loadPasswordResets, wheels: () => window.loadWheels?.(), health: loadHealth, commands: loadCommands })[name]?.();
+     reports: loadReports, notify: loadNotify,
+     logs: loadLogs, rewards: loadRewardsAdmin, adAnalytics: loadAdAnalytics, vip: loadVip, admins: loadAdmins, passwordResets: loadPasswordResets, wheels: () => window.loadWheels?.(), health: loadHealth, commands: loadCommands })[name]?.();
   if (window.innerWidth <= 980) sidebar.classList.remove('open');
 }
 
@@ -177,10 +177,10 @@ function switchPage(name) {
 // Hiding a button is only comfort: every API route checks the permission again.
 const PAGE_PERMS = {
   dashboard: ['dashboard'], health: ['dashboard'], users: ['users'], campaigns: ['campaigns'], reports: ['reports'],
-  purchases: ['purchases', 'payments'], paymentSettings: ['payments', 'purchases'], packages: ['packages'], offers: ['offers'], vip: ['vip'],
+  vip: ['vip'],
   wheels: ['wheels'], notify: ['notifications'], rewards: ['rewards', 'ads'], adAnalytics: ['analytics'], commands: ['settings'],
   logs: ['logs', 'audit'], passwordResets: ['users'], maintenance: ['maintenance'], points: ['points'], referralsAdmin: ['referrals'],
-  vipAdmin: ['vip'], paymentsV16: ['payments', 'purchases'], emailCenter: ['email'], legalLinks: ['settings'], audit: ['audit', 'logs'],
+  vipAdmin: ['vip'], emailCenter: ['email'], legalLinks: ['settings'], audit: ['audit', 'logs'],
 };
 function applyAdminNavPermissions() {
   const role = store.me?.role;
@@ -221,18 +221,13 @@ async function loadDashboard() {
     const st=stats.stats;
     document.getElementById('kpiUsers').textContent=st.users;
     document.getElementById('kpiActiveDay').textContent=st.activeUsers?.day ?? 0;
-    document.getElementById('kpiPayingUsers').textContent=st.payingUsers ?? 0;
-    document.getElementById('kpiRevenue').textContent='$'+(Number(st.revenueCents||0)/100).toFixed(2);
     document.getElementById('kpiActive7').textContent=st.activeUsers?.days7 ?? 0;
     document.getElementById('kpiActive30').textContent=st.activeUsers?.days30 ?? 0;
-    document.getElementById('kpiPurchasesPeriod').textContent=st.purchases?.period ?? 0;
-    document.getElementById('kpiPendingPurchases').textContent=st.purchases?.pending ?? 0;
     const labels=series.series.map(d=>d.date.slice(5));
     const ctx=document.getElementById('chartActivity').getContext('2d'); if(chartActivity) chartActivity.destroy();
     chartActivity=new Chart(ctx,{type:'line',data:{labels,datasets:[
       {label:'تسجيلات',data:series.series.map(d=>d.signups),tension:.35,borderColor:'#FF3B5C',backgroundColor:'rgba(255,59,92,.12)',fill:true},
       {label:'مهام',data:series.series.map(d=>d.tasks),tension:.35,borderColor:'#2D7BFF',backgroundColor:'rgba(45,123,255,.10)',fill:true},
-      {label:'أرباح $',data:series.series.map(d=>(Number(d.revenueCents||0)/100)),tension:.35,borderColor:'#22C55E',backgroundColor:'rgba(34,197,94,.08)',fill:false},
       {label:'نشاط',data:series.series.map(d=>d.activeLogins||0),tension:.35,borderColor:'#F59E0B',backgroundColor:'rgba(245,158,11,.08)',fill:false},
     ]},options:{responsive:true,plugins:{legend:{labels:{color:'#F2F2F5'}}},scales:{x:{ticks:{color:'#8C8C99'},grid:{color:'#26262F'}},y:{ticks:{color:'#8C8C99'},grid:{color:'#26262F'},beginAtZero:true}}}});
     const topEl=document.getElementById('topUsers'); topEl.innerHTML='';
@@ -244,7 +239,6 @@ async function loadDashboard() {
   } catch(e){toast(e.message,'err');}
 }
 document.getElementById('statsApply')?.addEventListener('click',loadDashboard);
-document.getElementById('recalculateRevenue')?.addEventListener('click',async()=>{try{const r=await api('/admin/stats/recalculate-revenue',{method:'POST'});toast(`تمت إعادة الحساب: $${(Number(r.revenueCents||0)/100).toFixed(2)} من ${r.purchases||0} عملية`,'success');loadDashboard();}catch(e){toast(e.message,'err');}});
 
 // ===== Users =====
 const userState = { page: 1, limit: 20, q: '', role: '', status: '', total: 0 };
@@ -426,126 +420,7 @@ async function loadCampaigns() {
   } catch (e) { toast(e.message, 'err'); }
 }
 
-// ===== Payments (v1.8): Google Play Billing is the only method — read-only status, no secrets shown =====
-async function loadPaymentSettings() {
-  const box = document.getElementById('paymentMethodsEditor');
-  try {
-    const data = await api('/admin/payments/methods');
-    const gp = (data.providers && data.providers.google_play) || {};
-    const rtdn = gp.rtdn || {};
-    box.innerHTML = `<div class="warn-list">
-      <div class="warn-item ${gp.configured ? 'info' : 'error'}">التحقق من المشتريات: ${gp.configured ? 'مهيّأ ✅' : 'غير مهيّأ — أضف GOOGLE_PLAY_SERVICE_ACCOUNT_JSON في Render'} — الحزمة <b dir="ltr">${esc(gp.packageName || '')}</b></div>
-      <div class="warn-item ${rtdn.configured ? 'info' : 'warn'}">الإشعارات الفورية RTDN: ${rtdn.configured ? `مهيّأة (${esc(rtdn.mode)})` : 'غير مهيّأة — التجديد والإلغاء والاسترداد لن تصل تلقائياً'}<br><small dir="ltr">${esc(rtdn.endpoint || '')}</small></div>
-    </div>
-    <p class="muted" style="margin-top:10px">المنتجات: معرّف كل باقة نقاط (slug) = معرّف منتج داخل التطبيق في Play Console، ومعرّف كل خطة VIP = معرّف اشتراك، ولكل عرض «معرّف منتج Google Play» خاص به.</p>
-    <p class="muted">الطرق المُزالة: ${(data.removed || []).map((k) => `<code>${esc(k)}</code>`).join(' ')}</p>
-    <div id="playCatalogBox" style="margin-top:16px"><div class="muted">…</div></div>`;
-    loadPlayCatalog(false);
-  } catch (e) { box.innerHTML = `<div class="result-box bad">${esc(e.message)}</div>`; }
-}
 
-// v1.9: every product sold, with its state in Play Console. Only ACTIVE products are offered in the app.
-async function loadPlayCatalog(refresh) {
-  const box = document.getElementById('playCatalogBox'); if (!box) return;
-  try {
-    const d = refresh ? await api('/admin/payments/play-catalog/refresh', { method: 'POST', body: {} }) : await api('/admin/payments/play-catalog');
-    const KIND = { points: '💎 نقاط', offer: '🎁 عرض', vip: '👑 VIP' };
-    const ST = { ACTIVE: ['green', 'نشط في Play'], INACTIVE: ['warn', 'غير مفعّل في Play'], MISSING: ['red', 'غير موجود في Play'], UNKNOWN: ['gray', 'غير معروف'] };
-    const rows = (d.rows || []).map((r) => {
-      const st = ST[r.play] || ST.UNKNOWN;
-      return `<tr><td>${KIND[r.kind] || r.kind}</td><td>${esc(r.name || '')}</td><td dir="ltr"><code>${esc(r.productId || '')}</code></td>
-        <td>$${(Number(r.priceCents || 0) / 100).toFixed(2)}${r.period ? `<br><small>${esc(r.period)}</small>` : ''}</td><td>${r.points ? esc(r.points) : (r.bonusPerTask != null ? `+${r.bonusPerTask}/مهمة` : '—')}</td>
-        <td>${r.enabled ? 'مفعّل' : '<span class="muted">موقوف</span>'}</td><td><span class="badge ${st[0]}">${st[1]}</span></td><td>${r.onSale ? '✅ معروض للبيع' : '⛔ مخفي'}</td></tr>`;
-    }).join('');
-    box.innerHTML = `<div class="toolbar"><h3 style="margin:0">منتجات Google Play</h3>
-        <button class="primary" id="playCatalogRefresh">قراءة Play Console الآن</button>
-        <button id="playSweepNow">مزامنة الاشتراكات والاستردادات الآن</button>
-        <button id="playPermsNow">فحص صلاحيات مفتاح Google Play</button></div>
-      <div id="playPermsBox"></div>
-      <div class="warn-list"><div class="warn-item ${d.checked ? 'info' : 'error'}">${d.checked ? `آخر قراءة لـ Play Console: ${esc(d.checkedAt ? new Date(d.checkedAt).toLocaleString() : '')}${d.stale ? ' (قديمة: تعذرت القراءة الأخيرة)' : ''}` : `تعذرت قراءة Play Console (${esc(d.error || 'غير مهيّأ')}): لا يُعرض أي منتج للبيع حتى تنجح القراءة.`}</div></div>
-      <p class="muted">يُعرض المنتج في التطبيق فقط إذا كان مفعّلاً هنا <b>ونشطاً</b> في Play Console. السعر الذي يدفعه المشتري هو سعر Play Console (يظهر في التطبيق من Google Play بعملة المستخدم)؛ السعر هنا مرجعي.</p>
-      <div class="table-wrap"><table><thead><tr><th>النوع</th><th>الاسم</th><th>معرّف المنتج</th><th>السعر المرجعي</th><th>النقاط / الميزة</th><th>في TIKBOZ</th><th>في Play</th><th>في التطبيق</th></tr></thead><tbody>${rows}</tbody></table></div>
-      ${(d.unusedInPlay || []).length ? `<p class="muted">منتجات في Play غير مرتبطة بشيء هنا: ${(d.unusedInPlay || []).map((x) => `<code>${esc(x.productId)}</code>`).join(' ')}</p>` : ''}`;
-    document.getElementById('playCatalogRefresh').onclick = () => loadPlayCatalog(true);
-    document.getElementById('playPermsNow').onclick = async () => {
-      const pb = document.getElementById('playPermsBox');
-      pb.innerHTML = '<div class="muted">…</div>';
-      try {
-        const r = await api('/admin/payments/play-permissions');
-        const RES = { ALLOWED: ['green', 'مسموح'], DENIED: ['red', 'مرفوض'], ERROR: ['warn', 'خطأ'] };
-        pb.innerHTML = !r.configured
-          ? `<div class="result-box bad">المفتاح GOOGLE_PLAY_SERVICE_ACCOUNT_JSON غير مضبوط على الخادم أو غير صالح: لا يمكن التحقق من أي شراء.</div>`
-          : `<div class="result-box ${r.ok ? 'ok' : 'bad'}">${r.ok ? 'المفتاح يعمل: الخادم يستطيع التحقق من المشتريات وقراءة الاستردادات.' : 'ينقص المفتاح صلاحية: امنحها لحساب الخدمة في Play Console ← Users and permissions.'}</div>
-            <div class="table-wrap"><table><thead><tr><th>العملية</th><th>الصلاحية المطلوبة في Play Console</th><th>النتيجة</th></tr></thead><tbody>${(r.checks || []).map((c) => {
-              const x = RES[c.result] || RES.ERROR;
-              return `<tr><td>${esc(c.name)}</td><td>${esc(c.needs)}</td><td><span class="badge ${x[0]}">${x[1]}</span>${c.httpStatus ? ` <small>HTTP ${esc(c.httpStatus)}</small>` : ''}</td></tr>`;
-            }).join('')}</tbody></table></div>`;
-      } catch (e) { pb.innerHTML = `<div class="result-box bad">${esc(e.message)}</div>`; }
-    };
-    document.getElementById('playSweepNow').onclick = async () => {
-      try { const r = await api('/admin/payments/play-sweep', { method: 'POST', body: {} }); toast(`تمت المزامنة: ${r.synced || 0} اشتراك، ${r.refunded || 0} استرداد نقاط، ${r.revoked || 0} إلغاء VIP`, 'success'); }
-      catch (e) { toast(e.message, 'err'); }
-    };
-  } catch (e) { box.innerHTML = `<div class="result-box bad">${esc(e.message)}</div>`; }
-}
-async function showPaymentReceipt(item, type='purchase') {
-  try {
-    const endpoint = type === 'vip'
-      ? `/admin/vip/subscriptions/${item.id}/receipt`
-      : `/admin/purchases/${item.id}/receipt`;
-    const data = await api(endpoint);
-    const img = data.receiptImageData;
-    const tx = data.transactionId || item?.transactionId || '-';
-    const modal = document.createElement('div');
-    modal.className='modal';
-    modal.innerHTML=`<div class="modal-card" style="max-width:760px"><button class="modal-close">✕</button><h3>إثبات الدفع</h3><p><b>رقم المعاملة:</b> ${esc(tx)}</p>${img ? `<img src="${img}" style="display:block;max-width:100%;max-height:70vh;margin:auto;border-radius:14px;border:1px solid var(--border)">` : '<p class="muted">لا توجد صورة إثبات.</p>'}</div>`;
-    document.body.appendChild(modal);
-    modal.querySelector('.modal-close').onclick=()=>modal.remove();
-    modal.addEventListener('click',e=>{if(e.target===modal)modal.remove()});
-  } catch(e) { toast(e.message,'err'); }
-}
-
-// ===== Purchases =====
-async function loadPurchases() {
-  const status = document.getElementById('purchaseStatus').value;
-  const data = await api(`/admin/purchases?limit=100${status?'&status='+status:''}`);
-  const tbody = document.querySelector('#purchasesTable tbody');
-  tbody.innerHTML = '';
-  data.items.forEach(p => {
-    const stBadge = { PENDING:'warn', APPROVED:'green', REJECTED:'red', REFUNDED:'gray' }[p.status] || 'gray';
-    tbody.insertAdjacentHTML('beforeend', `
-      <tr>
-        <td>${esc(p.user?.name||'')}<br><small style="color:var(--muted)">${esc(p.user?.email||'')}</small></td>
-        <td>${esc(p.package?.name||'')}</td>
-        <td>${p.pointsGiven}</td>
-        <td><b>$${(p.priceCents/100).toFixed(2)}</b></td>
-        <td><b>${esc(p.paymentMethod?.label || p.method || '-')}</b><br><small>${esc(p.paymentMethod?.currency || p.currency || '')}</small><br><b>${esc(p.transactionId || '-')}</b><br>${p.hasReceipt ? `<button class="act receipt-btn" data-id="${p.id}">عرض الإثبات</button>` : '<small class="muted">بدون صورة</small>'}</td>
-        <td><span class="badge ${stBadge}">${p.status}</span></td>
-        <td>${new Date(p.createdAt).toLocaleString()}</td>
-        <td>
-          ${p.status==='PENDING' ? `
-            <button class="act danger"  data-act="reject"  data-id="${p.id}">رفض</button>
-            ${p.method !== 'google_play' ? '<br><small class="muted">طريقة دفع قديمة أُزيلت: لا اعتماد. للتعويض استخدم منح النقاط المسجّل.</small>' : ''}
-          ` : '-'}
-        </td>
-      </tr>
-    `);
-  });
-  document.querySelectorAll('#purchasesTable .act').forEach(b =>
-    b.addEventListener('click', async () => {
-      try {
-        if (b.dataset.act === 'approve') await api(`/admin/purchases/${b.dataset.id}/approve`, { method:'POST' });
-        else { const reason = prompt('سبب الرفض', 'تحقق غير مكتمل') || 'Rejected';
-               await api(`/admin/purchases/${b.dataset.id}/reject`, { method:'POST', body:{ reason }});}
-        toast('تم','success'); loadPurchases();
-      } catch (e) { toast(e.message,'err'); }
-    }));
-  document.querySelectorAll('#purchasesTable .receipt-btn').forEach(b => b.onclick = () => {
-    const item = data.items.find(x => String(x.id) === String(b.dataset.id));
-    if (item) showPaymentReceipt(item, 'purchase');
-  });
-}
-document.getElementById('purchasesRefresh').addEventListener('click', loadPurchases);
 
 // ===== Reports =====
 async function loadReports() {
@@ -790,62 +665,6 @@ async function loadLogs() {
 }
 
 // ===== Packages =====
-async function loadPackages() {
-  try {
-    const data = await api('/admin/packages');
-    const items = data.packages || data.items || [];
-    const tbody = document.querySelector('#packagesTable tbody');
-    tbody.innerHTML = '';
-    items.forEach(p => {
-      tbody.insertAdjacentHTML('beforeend', `<tr>
-        <td>${esc(p.name)}</td><td>${(Number(p.priceCents||0)/100).toFixed(2)} ${esc(p.currency||'USD')}</td>
-        <td>${esc(p.points)}</td><td>${esc(p.bonusPoints)}</td><td>${p.isActive ? 'مفعّلة' : 'معطّلة'}</td>
-        <td><button class="act success package-edit" data-id="${p.id}">تعديل</button> <button class="act danger package-delete" data-id="${p.id}">حذف</button></td>
-      </tr>`);
-    });
-    window._packages = items;
-    document.querySelectorAll('.package-edit').forEach(b => b.addEventListener('click', () => editPackage(b.dataset.id)));
-    document.querySelectorAll('.package-delete').forEach(b => b.addEventListener('click', () => deletePackage(b.dataset.id)));
-  } catch (e) { toast(e.message, 'err'); }
-}
-
-function editPackage(id) {
-  const p = (window._packages || []).find(x => x.id === id); if (!p) return;
-  document.getElementById('packageId').value = p.id;
-  document.getElementById('packageName').value = p.name || '';
-  document.getElementById('packageSlug').value = p.slug || '';
-  document.getElementById('packagePrice').value = (Number(p.priceCents || 0) / 100).toFixed(2);
-  document.getElementById('packageCurrency').value = p.currency || 'USD';
-  document.getElementById('packagePoints').value = p.points || 0;
-  document.getElementById('packageBonus').value = p.bonusPoints || 0;
-  document.getElementById('packageSort').value = p.sortOrder || 0;
-  document.getElementById('packageActive').checked = p.isActive !== false;
-}
-
-function clearPackageForm() {
-  ['packageId','packageName','packageSlug','packagePrice','packagePoints','packageBonus'].forEach(id => document.getElementById(id).value = '');
-  document.getElementById('packageCurrency').value = 'USD';
-  document.getElementById('packageSort').value = 0;
-  document.getElementById('packageActive').checked = true;
-}
-
-async function savePackage() {
-  try {
-    const id = document.getElementById('packageId').value;
-    const body = { name: document.getElementById('packageName').value.trim(), slug: document.getElementById('packageSlug').value.trim(), priceCents: Math.round(Number(document.getElementById('packagePrice').value || 0) * 100), currency: document.getElementById('packageCurrency').value.trim().toUpperCase() || 'USD', points: document.getElementById('packagePoints').value || 0, bonusPoints: document.getElementById('packageBonus').value || 0, sortOrder: Number(document.getElementById('packageSort').value || 0), isActive: document.getElementById('packageActive').checked };
-    await api(id ? `/admin/packages/${id}` : '/admin/packages', { method: id ? 'PUT' : 'POST', body });
-    toast('تم حفظ الباقة', 'success'); clearPackageForm(); loadPackages();
-  } catch (e) { toast(e.message, 'err'); }
-}
-
-async function deletePackage(id) {
-  if (!confirm('حذف هذه الباقة؟ إذا كانت لها عمليات شراء سابقة سيتم تعطيلها بدلاً من حذف سجل المشتريات.')) return;
-  try {
-    const result = await api(`/admin/packages/${id}`, {method:'DELETE'});
-    toast(result.deactivated ? 'تم تعطيل الباقة للحفاظ على سجل المشتريات' : 'تم حذف الباقة نهائياً', 'success');
-    loadPackages();
-  } catch(e) { toast(e.message, 'err'); }
-}
 
 
 // ===== Ad analytics =====
@@ -986,7 +805,6 @@ async function loadRewardsAdmin() {
     document.getElementById('maxCampaignQuantity').value = campaignRules.maxQuantity ?? 100000;
     const vipCfg = settings.vipPro || {};
     document.getElementById('vipEnabled').checked = vipCfg.enabled !== false;
-    document.getElementById('vipPrice').value = Number(vipCfg.monthlyPriceCents ?? 1000) / 100;
     document.getElementById('vipBonusPerTask').value = vipCfg.bonusPerTask ?? 5;
     document.getElementById('vipPriority').checked = vipCfg.priorityBoost !== false;
     const notifCfg = settings.notifications || {};
@@ -1153,23 +971,18 @@ async function savePricingSettings() {
 }
 
 async function saveVipSettings() {
-  try { await api('/admin/settings/rewards',{method:'PUT',body:{vipPro:{enabled:document.getElementById('vipEnabled').checked,monthlyPriceCents:Math.round(Number(document.getElementById('vipPrice').value||10)*100),bonusPerTask:Number(document.getElementById('vipBonusPerTask').value||0),priorityBoost:document.getElementById('vipPriority').checked}}}); toast('تم حفظ إعدادات VIP PRO','success'); } catch(e){toast(e.message,'err');}
+  try { await api('/admin/settings/rewards',{method:'PUT',body:{vipPro:{enabled:document.getElementById('vipEnabled').checked,bonusPerTask:Number(document.getElementById('vipBonusPerTask').value||0),priorityBoost:document.getElementById('vipPriority').checked}}}); toast('تم حفظ إعدادات VIP PRO','success'); } catch(e){toast(e.message,'err');}
 }
 async function saveReviewSettings() {
   try { await api('/admin/settings/rewards',{method:'PUT',body:{notifications:{reviewPromptEnabled:document.getElementById('reviewPromptEnabled').checked,reviewUrl:document.getElementById('reviewUrl').value.trim(),reviewRewardPoints:Number(document.getElementById('reviewReward').value||0),reminderAfterHours:Number(document.getElementById('reminderHours').value||24)}}}); toast('تم حفظ التقييم والتذكيرات','success'); } catch(e){toast(e.message,'err');}
 }
+// v2.0: VIP is free (wheels / admin grants). No VIP request, price or receipt exists any more.
 async function loadVip() {
   try {
-    const [data, settingsData, usersData] = await Promise.all([
-      api('/admin/vip/subscriptions'),
+    const [settingsData, usersData] = await Promise.all([
       api('/admin/settings/rewards'),
       api('/admin/users?limit=200&page=1'),
     ]);
-    const tbody=document.querySelector('#vipTable tbody');
-    tbody.innerHTML='';
-    (data.items||[]).forEach(x=>tbody.insertAdjacentHTML('beforeend',`<tr><td>${esc(x.user?.name||'-')}<br><small>${esc(x.user?.email||'')}</small></td><td>$${(Number(x.priceCents||0)/100).toFixed(2)}</td><td>${esc(x.method||'-')}</td><td><b>${esc(x.transactionId||'-')}</b><br>${x.hasReceipt?`<button class="act vip-receipt" data-id="${x.id}">عرض الإثبات</button>`:'<small class="muted">بدون صورة</small>'}</td><td>${esc(x.status)}</td><td>${new Date(x.createdAt).toLocaleString()}</td><td>${x.status==='PENDING'?`<button class="act danger vip-action" data-id="${x.id}" data-decision="REJECTED">رفض</button><br><small class="muted">طريقة دفع قديمة: لا تفعيل (Google Play فقط)</small>`:'—'}</td></tr>`));
-    document.querySelectorAll('.vip-action').forEach(b=>b.onclick=async()=>{try{await api(`/admin/vip/subscriptions/${b.dataset.id}/action`,{method:'POST',body:{decision:b.dataset.decision}});toast('تم تحديث الطلب','success');loadVip();}catch(e){toast(e.message,'err');}});
-    document.querySelectorAll('.vip-receipt').forEach(b=>b.onclick=()=>{const item=(data.items||[]).find(x=>String(x.id)===String(b.dataset.id));if(item)showPaymentReceipt(item, 'vip');});
     const select=document.getElementById('vipGrantUser');
     if(select){ select.innerHTML='<option value="">اختر مستخدماً</option>'+(usersData.items||[]).filter(u=>u.role==='USER').map(u=>`<option value="${u.id}">${esc(u.name)} — ${esc(u.email)}</option>`).join(''); }
     renderVipPlans(settingsData.settings?.vipPro?.plans || []);
@@ -1179,21 +992,20 @@ async function loadVip() {
 function renderVipPlans(plans){
   const box=document.getElementById('vipPlansEditor'); if(!box) return;
   box.innerHTML='';
-  (plans.length?plans:[{key:'vip_monthly',name:'VIP PRO 30 يوم',priceCents:1000,durationDays:30,bonusPerTask:5,enabled:true,sortOrder:0}]).forEach((p,i)=>{
-    const row=document.createElement('div'); row.className='card vip-plan-row'; row.style.cssText='padding:10px;margin-bottom:8px;display:grid;grid-template-columns:1.2fr .9fr .8fr .8fr auto auto;gap:8px;align-items:center';
-    row.innerHTML=`<input class="vip-plan-key" value="${esc(p.key||`vip_${i+1}`)}" placeholder="المعرف"/><input class="vip-plan-name" value="${esc(p.name||'VIP PRO')}" placeholder="الاسم"/><input class="vip-plan-price" type="number" min="0" step="0.01" value="${Number(p.priceCents||0)/100}"/><input class="vip-plan-days" type="number" min="1" value="${p.durationDays||30}"/><label><input class="vip-plan-enabled" type="checkbox" ${p.enabled!==false?'checked':''}/> مفعّل</label><button type="button" class="act danger vip-plan-delete">حذف</button>`;
+  (plans.length?plans:[{key:'vip_monthly',name:'VIP PRO 30 يوم',durationDays:30,bonusPerTask:5,enabled:true,sortOrder:0}]).forEach((p,i)=>{
+    const row=document.createElement('div'); row.className='card vip-plan-row'; row.style.cssText='padding:10px;margin-bottom:8px;display:grid;grid-template-columns:1.2fr .9fr .8fr auto auto;gap:8px;align-items:center';
+    row.innerHTML=`<input class="vip-plan-key" value="${esc(p.key||`vip_${i+1}`)}" placeholder="المعرف"/><input class="vip-plan-name" value="${esc(p.name||'VIP PRO')}" placeholder="الاسم"/><input class="vip-plan-days" type="number" min="1" value="${p.durationDays||30}"/><label><input class="vip-plan-enabled" type="checkbox" ${p.enabled!==false?'checked':''}/> مفعّل</label><button type="button" class="act danger vip-plan-delete">حذف</button>`;
     row.dataset.orig=JSON.stringify(p||{});
     row.querySelector('.vip-plan-delete').onclick=()=>row.remove(); box.appendChild(row);
   });
 }
 
 function collectVipPlans(){
-  // v1.9: every other field of a plan (Google Play id, period, perks, badge, its own bonus) is kept as it was
+  // every other field of a plan (period, perks, badge, its own bonus) is kept as it was (v2.0: plans have no price)
   return Array.from(document.querySelectorAll('#vipPlansEditor .vip-plan-row')).map((row,i)=>{ let orig={}; try{orig=JSON.parse(row.dataset.orig||'{}');}catch(_){} return ({
     ...orig,
     key:row.querySelector('.vip-plan-key')?.value.trim()||`vip_${i+1}`,
     name:row.querySelector('.vip-plan-name')?.value.trim()||`VIP PRO ${i+1}`,
-    priceCents:Math.round(Number(row.querySelector('.vip-plan-price')?.value||0)*100),
     durationDays:Number(row.querySelector('.vip-plan-days')?.value||30),
     bonusPerTask:orig.bonusPerTask!=null?Number(orig.bonusPerTask):Number(document.getElementById('vipBonusPerTask')?.value||5),
     enabled:!!row.querySelector('.vip-plan-enabled')?.checked,
@@ -1208,7 +1020,7 @@ async function saveVipPlans(){
 async function grantVip(){
   try{
     const userId=document.getElementById('vipGrantUser').value; if(!userId) throw new Error('اختر مستخدماً');
-    await api('/admin/vip/grant',{method:'POST',body:{userId,durationDays:Number(document.getElementById('vipGrantDays').value||30),priceCents:Math.round(Number(document.getElementById('vipGrantPrice').value||0)*100),note:document.getElementById('vipGrantNote').value.trim()}});
+    await api('/admin/vip/grant',{method:'POST',body:{userId,durationDays:Number(document.getElementById('vipGrantDays').value||30),note:document.getElementById('vipGrantNote').value.trim()}});
     toast('تم منح VIP PRO للمستخدم','success');
     document.getElementById('vipGrantNote').value=''; loadVip();
   }catch(e){toast(e.message,'err');}
@@ -1298,9 +1110,6 @@ async function saveContactSettings() {
 
 document.getElementById('adsSave')?.addEventListener('click', saveAdSettings);
 document.getElementById('adsExcludedUsersSave')?.addEventListener('click', saveExcludedAdUsers);
-document.getElementById('packageSave')?.addEventListener('click', savePackage);
-document.getElementById('packageNew')?.addEventListener('click', clearPackageForm);
-document.getElementById('packagesRefresh')?.addEventListener('click', loadPackages);
 document.getElementById('rewardSettingsSave')?.addEventListener('click', saveRewardSettings);
 document.getElementById('activitySettingsSave')?.addEventListener('click', saveActivitySettings);
 document.getElementById('pricingSettingsSave')?.addEventListener('click', savePricingSettings);
@@ -1308,8 +1117,7 @@ document.getElementById('contactSettingsSave')?.addEventListener('click', saveCo
 document.getElementById('wheelRefresh')?.addEventListener('click', loadRewardsAdmin);
 document.getElementById('vipSettingsSave')?.addEventListener('click', saveVipSettings);
 document.getElementById('reviewSettingsSave')?.addEventListener('click', saveReviewSettings);
-document.getElementById('vipRefresh')?.addEventListener('click', loadVip);
-document.getElementById('vipPlanAdd')?.addEventListener('click',()=>{ const plans=collectVipPlans(); plans.push({key:`vip_${plans.length+1}`,name:'VIP PRO',priceCents:1000,durationDays:30,bonusPerTask:5,enabled:true,sortOrder:plans.length}); renderVipPlans(plans); });
+document.getElementById('vipPlanAdd')?.addEventListener('click',()=>{ const plans=collectVipPlans(); plans.push({key:`vip_${plans.length+1}`,name:'VIP PRO',durationDays:30,bonusPerTask:5,enabled:true,sortOrder:plans.length}); renderVipPlans(plans); });
 document.getElementById('vipPlansSave')?.addEventListener('click',saveVipPlans);
 document.getElementById('vipGrantSave')?.addEventListener('click',grantVip);
 document.getElementById('adAnalyticsRefresh')?.addEventListener('click', loadAdAnalytics);
@@ -1333,119 +1141,6 @@ function fromDateTimeLocal(value) {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-async function loadOffers() {
-  const tbody = document.querySelector('#offersTable tbody');
-  try {
-    const [pkgData, usersData] = await Promise.all([api('/admin/packages'), api('/admin/users?limit=200&page=1&role=USER')]);
-    const targetSelect = document.getElementById('offerTargetUser');
-    if (targetSelect) {
-      const currentTarget = targetSelect.value;
-      targetSelect.innerHTML = '<option value="">بدون مستخدم محدد</option>' + (usersData.items || []).map(u => `<option value="${u.id}">${esc(u.name || '-')} — ${esc(u.email || '')}</option>`).join('');
-      if (currentTarget) targetSelect.value = currentTarget;
-    }
-    const select = document.getElementById('offerPackageId');
-    if (select) {
-      const current = select.value;
-      select.innerHTML = '<option value="">بدون باقة</option>' + (pkgData.items || []).map(p => `<option value="${p.id}">${esc(p.name)} — ${(Number(p.priceCents||0)/100).toFixed(2)} ${esc(p.currency||'USD')}</option>`).join('');
-      if (current) select.value = current;
-    }
-  } catch (_) {}
-  if (!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="7">جارٍ التحميل...</td></tr>';
-  try {
-    const data = await api('/admin/offers');
-    tbody.innerHTML = (data.items || []).map(o => `
-      <tr>
-        <td>${o.title}</td>
-        <td>${o.oldPrice ? `<s>${o.oldPrice}</s> ` : ''}${o.newPrice} ${o.currency}</td>
-        <td>${o.discountPct ?? '-'}</td>
-        <td>${o.targetGender}</td>
-        <td>${o.targetCountry}</td>
-        <td>${o.isActive ? '✅' : '⛔'}</td>
-        <td>
-          <button class="act offer-edit" data-id="${o.id}">تعديل</button>
-          <button class="act offer-del" data-id="${o.id}">حذف</button>
-        </td>
-      </tr>`).join('') || '<tr><td colspan="7">لا توجد عروض</td></tr>';
-    document.querySelectorAll('.offer-edit').forEach(b => b.addEventListener('click', () => editOffer(b.dataset.id)));
-    document.querySelectorAll('.offer-del').forEach(b => b.addEventListener('click', () => deleteOffer(b.dataset.id)));
-    window._offers = data.items || [];
-  } catch (e) { tbody.innerHTML = `<tr><td colspan="7">${e.message}</td></tr>`; }
-}
-
-function editOffer(id) {
-  const o = (window._offers || []).find(x => x.id === id);
-  if (!o) return;
-  document.getElementById('offerId').value = o.id;
-  document.getElementById('offerTitle').value = o.title || '';
-  document.getElementById('offerCurrency').value = o.currency || 'USD';
-  document.getElementById('offerOldPrice').value = o.oldPrice || '';
-  document.getElementById('offerNewPrice').value = o.newPrice || 0;
-  document.getElementById('offerDiscount').value = o.discountPct ?? '';
-  document.getElementById('offerPackageId').value = o.packageId || '';
-  document.getElementById('offerPlayProductId').value = o.playProductId || '';
-  document.getElementById('offerSort').value = o.sortOrder || 0;
-  document.getElementById('offerGender').value = o.targetGender || 'ALL';
-  document.getElementById('offerAudience').value = o.audience || 'ALL';
-  document.getElementById('offerTargetUser').value = o.targetUserId || '';
-  document.getElementById('offerStart').value = toDateTimeLocal(o.startsAt);
-  document.getElementById('offerEnd').value = toDateTimeLocal(o.endsAt);
-  document.getElementById('offerMinTasks').value = o.minTasks || 0;
-  document.getElementById('offerMaxTasks').value = o.maxTasks ?? '';
-  document.getElementById('offerPoints').value = o.pointsOverride ?? '';
-  document.getElementById('offerMaxClaims').value = o.maxClaimsPerUser ?? 1;
-  document.getElementById('offerNotify').checked = o.showNotification !== false;
-  document.getElementById('offerCountry').value = o.targetCountry || 'WORLDWIDE';
-  document.getElementById('offerActive').checked = !!o.isActive;
-  document.getElementById('offerDesc').value = o.description || '';
-}
-
-async function saveOffer() {
-  const id = document.getElementById('offerId').value;
-  const body = {
-    title: document.getElementById('offerTitle').value.trim(),
-    description: document.getElementById('offerDesc').value.trim(),
-    currency: document.getElementById('offerCurrency').value.trim() || 'USD',
-    oldPriceCents: Math.round((parseFloat(document.getElementById('offerOldPrice').value) || 0) * 100) || null,
-    newPriceCents: Math.round((parseFloat(document.getElementById('offerNewPrice').value) || 0) * 100),
-    discountPct: document.getElementById('offerDiscount').value ? parseInt(document.getElementById('offerDiscount').value, 10) : null,
-    packageId: document.getElementById('offerPackageId').value || null,
-    playProductId: document.getElementById('offerPlayProductId').value.trim() || null,
-    sortOrder: parseInt(document.getElementById('offerSort').value, 10) || 0,
-    targetGender: document.getElementById('offerGender').value,
-    targetCountry: document.getElementById('offerCountry').value.trim() || 'WORLDWIDE',
-    audience: document.getElementById('offerAudience').value,
-    targetUserId: document.getElementById('offerTargetUser').value.trim() || null,
-    minTasks: Number(document.getElementById('offerMinTasks').value || 0),
-    maxTasks: document.getElementById('offerMaxTasks').value ? Number(document.getElementById('offerMaxTasks').value) : null,
-    pointsOverride: document.getElementById('offerPoints').value ? Number(document.getElementById('offerPoints').value) : null,
-    maxClaimsPerUser: document.getElementById('offerMaxClaims').value ? Number(document.getElementById('offerMaxClaims').value) : 1,
-    showNotification: document.getElementById('offerNotify').checked,
-    startsAt: fromDateTimeLocal(document.getElementById('offerStart').value),
-    endsAt: fromDateTimeLocal(document.getElementById('offerEnd').value),
-    isActive: document.getElementById('offerActive').checked,
-  };
-  try {
-    if (id) await api(`/admin/offers/${id}`, { method: 'PUT', body });
-    else await api('/admin/offers', { method: 'POST', body });
-    toast('تم حفظ العرض', 'success');
-    document.getElementById('offerId').value = '';
-    loadOffers();
-  } catch (e) { toast(e.message, 'err'); }
-}
-
-async function deleteOffer(id) {
-  if (!confirm('حذف هذا العرض؟')) return;
-  try { await api(`/admin/offers/${id}`, { method: 'DELETE' }); toast('تم الحذف', 'success'); loadOffers(); }
-  catch (e) { toast(e.message, 'err'); }
-}
-
-document.getElementById('offerSave')?.addEventListener('click', saveOffer);
-document.getElementById('offerNew')?.addEventListener('click', () => {
-  document.getElementById('offerId').value = '';
-  ['offerTitle','offerDesc','offerOldPrice','offerNewPrice','offerDiscount','offerPlayProductId','offerStart','offerEnd'].forEach(i => document.getElementById(i).value = '');
-});
-document.getElementById('offersRefresh')?.addEventListener('click', loadOffers);
 
 
 

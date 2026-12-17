@@ -56,14 +56,9 @@
       <button data-page="referralsAdmin" class="nav-btn"><i>🤝</i> إدارة الإحالات</button>
       <button data-page="campaigns" class="nav-btn"><i>🚀</i> الحملات</button>
       <button data-page="reports"   class="nav-btn"><i>🚩</i> البلاغات</button>
-      <div class="nav-group">المال والمبيعات</div>
-      <button data-page="paymentsV16" class="nav-btn"><i>🧾</i> المعاملات والمدفوعات</button>
-      <button data-page="purchases" class="nav-btn"><i>💳</i> طلبات الدفع اليدوي</button>
-      <button data-page="paymentSettings" class="nav-btn"><i>▶️</i> الدفع (Google Play)</button>
-      <button data-page="packages"  class="nav-btn"><i>📦</i> الباقات</button>
-      <button data-page="offers"    class="nav-btn"><i>🎁</i> العروض</button>
+      <div class="nav-group">VIP المجاني</div>
       <button data-page="vipAdmin" class="nav-btn"><i>👑</i> إدارة VIP</button>
-      <button data-page="vip" class="nav-btn"><i>📝</i> طلبات VIP</button>
+      <button data-page="vip" class="nav-btn"><i>🎁</i> منح VIP مجاناً</button>
       <div class="nav-group">التسويق والتفاعل</div>
       <button data-page="wheels" class="nav-btn"><i>🎡</i> إدارة العجلات والمسابقات</button>
       <button data-page="notify"    class="nav-btn"><i>🔔</i> مركز الإشعارات</button>
@@ -101,22 +96,17 @@
         <label>من <input id="statsFrom" type="date"></label>
         <label>إلى <input id="statsTo" type="date"></label>
         <button id="statsApply" class="primary">تطبيق الفترة</button>
-        <button id="recalculateRevenue">↻ إعادة حساب الأرباح</button>
       </div>
       <div class="cards">
         <div class="kpi"><div class="kpi-label">إجمالي المستخدمين</div><div class="kpi-value" id="kpiUsers">—</div></div>
         <div class="kpi"><div class="kpi-label">مستخدمون نشطون اليوم</div><div class="kpi-value" id="kpiActiveDay">—</div></div>
-        <div class="kpi"><div class="kpi-label">مستخدمون دفعوا</div><div class="kpi-value" id="kpiPayingUsers">—</div></div>
-        <div class="kpi accent"><div class="kpi-label">أرباح الفترة</div><div class="kpi-value" id="kpiRevenue">—</div></div>
       </div>
       <div class="cards">
         <div class="kpi"><div class="kpi-label">نشطون آخر 7 أيام</div><div class="kpi-value" id="kpiActive7">—</div></div>
         <div class="kpi"><div class="kpi-label">نشطون آخر 30 يوم</div><div class="kpi-value" id="kpiActive30">—</div></div>
-        <div class="kpi"><div class="kpi-label">طلبات شراء في الفترة</div><div class="kpi-value" id="kpiPurchasesPeriod">—</div></div>
-        <div class="kpi"><div class="kpi-label">طلبات معلقة</div><div class="kpi-value" id="kpiPendingPurchases">—</div></div>
       </div>
       <div class="grid-2">
-        <div class="card"><h3>النشاط والأرباح اليومية</h3><canvas id="chartActivity"></canvas></div>
+        <div class="card"><h3>النشاط اليومي</h3><canvas id="chartActivity"></canvas></div>
         <div class="card"><h3>أكثر المستخدمين نشاطاً</h3><div id="topUsers" class="top-list"></div></div>
       </div>
       <div class="card" style="margin-top:14px">
@@ -173,28 +163,7 @@
       </div>
     </section>
 
-    <!-- PAYMENT SETTINGS (v1.8: Google Play Billing only) -->
-    <section class="page hidden" data-page="paymentSettings">
-      <div class="card form-card">
-        <h2 style="margin:0">▶️ الدفع عبر Google Play فقط</h2>
-        <p class="muted">منذ الإصدار 1.8 أصبح Google Play Billing طريقة الدفع الوحيدة لشراء النقاط واشتراكات VIP والعروض. أُزيلت طرق الدفع الأخرى (التحويل اليدوي، PayPal، Binance Pay، RedotPay، BaridiMob، USDT) من التطبيق والخادم، وبقيت سجلاتها القديمة محفوظة في «المدفوعات».</p>
-        <div id="paymentMethodsEditor" style="margin-top:16px"><div class="muted">…</div></div>
-      </div>
-    </section>
 
-    <!-- PURCHASES -->
-    <section class="page hidden" data-page="purchases">
-      <div class="toolbar">
-        <select id="purchaseStatus"><option value="">كل الحالات</option><option>PENDING</option><option>APPROVED</option><option>REJECTED</option></select>
-        <button id="purchasesRefresh" class="primary">تحديث</button><span class="muted" style="font-size:12px">عند رفض الشراء، أرسل سبب الرفض ليصل للمستخدم مباشرة داخل التطبيق وPush.</span>
-      </div>
-      <div class="card table-wrap">
-        <table id="purchasesTable">
-          <thead><tr><th>المستخدم</th><th>الباقة</th><th>النقاط</th><th>السعر</th><th>الدفع / الإثبات</th><th>الحالة</th><th>التاريخ</th><th>إجراءات</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </section>
 
     <!-- REPORTS -->
     <section class="page hidden" data-page="reports">
@@ -390,7 +359,7 @@
           <h3>أسعار ومكافآت الحملات</h3>
           <div class="grid-2 contact-grid">
             <div>
-              <label>سعر FOLLOWERS</label>
+              <label>تكلفة FOLLOWERS (نقاط)</label>
               <input id="priceFollowers" type="number" min="1" max="1000000" />
             </div>
             <div>
@@ -398,7 +367,7 @@
               <input id="rewardFollowers" type="number" min="1" max="1000000" />
             </div>
             <div>
-              <label>سعر LIKES</label>
+              <label>تكلفة LIKES (نقاط)</label>
               <input id="priceLikes" type="number" min="1" max="1000000" />
             </div>
             <div>
@@ -406,7 +375,7 @@
               <input id="rewardLikes" type="number" min="1" max="1000000" />
             </div>
             <div>
-              <label>سعر VIEWS</label>
+              <label>تكلفة VIEWS (نقاط)</label>
               <input id="priceViews" type="number" min="1" max="1000000" />
             </div>
             <div>
@@ -414,7 +383,7 @@
               <input id="rewardViews" type="number" min="1" max="1000000" />
             </div>
             <div>
-              <label>سعر COMMENTS</label>
+              <label>تكلفة COMMENTS (نقاط)</label>
               <input id="priceComments" type="number" min="1" max="1000000" />
             </div>
             <div>
@@ -471,8 +440,7 @@
       <div class="grid-2" style="margin-top:16px">
         <div class="card form-card">
           <h3>👑 إعدادات VIP PRO</h3>
-          <label><input type="checkbox" id="vipEnabled" /> تفعيل الاشتراك</label>
-          <label>السعر الشهري (USD)</label><input id="vipPrice" type="number" min="1" step="0.01" />
+          <label><input type="checkbox" id="vipEnabled" /> تفعيل VIP (مجاني: من العجلات ومنح الإدارة فقط)</label>
           <label>النقاط الإضافية لكل مهمة</label><input id="vipBonusPerTask" type="number" min="0" />
           <label><input type="checkbox" id="vipPriority" /> وضع حملات VIP في المقدمة</label>
           <button id="vipSettingsSave" class="primary">حفظ إعدادات VIP</button>
@@ -517,72 +485,7 @@
       </div>
     </section>
 
-    <!-- PACKAGES -->
-    <section class="page hidden" data-page="packages">
-      <div class="card form-card">
-        <h3>إضافة / تعديل باقة</h3>
-        <input type="hidden" id="packageId" />
-        <div class="grid-2 contact-grid">
-          <div><label>اسم الباقة</label><input id="packageName" /></div>
-          <div><label>معرّف منتج Google Play (Slug)</label><input id="packageSlug" dir="ltr" placeholder="points_100k" pattern="[a-z0-9][a-z0-9_.]*" /><small class="muted">يجب أن يطابق معرّف المنتج في Play Console حرفياً؛ لا تُعرض الباقة للبيع إلا إذا كان المنتج نشطاً هناك.</small></div>
-          <div><label>السعر</label><input id="packagePrice" type="number" min="0" step="0.01" /></div>
-          <div><label>العملة</label><input id="packageCurrency" value="USD" /></div>
-          <div><label>النقاط</label><input id="packagePoints" type="number" min="0" /></div>
-          <div><label>النقاط الإضافية</label><input id="packageBonus" type="number" min="0" value="0" /></div>
-          <div><label>الترتيب</label><input id="packageSort" type="number" min="0" value="0" /></div>
-        </div>
-        <label><input type="checkbox" id="packageActive" checked /> مفعّلة</label>
-        <button id="packageSave" class="primary">حفظ الباقة</button>
-        <button id="packageNew" class="primary" style="background:#334155">باقة جديدة</button>
-      </div>
-      <div class="card table-wrap" style="margin-top:16px">
-        <div class="toolbar"><h3 style="margin:0">الباقات الحالية</h3><button id="packagesRefresh" class="primary">تحديث</button></div>
-        <table id="packagesTable"><thead><tr><th>الاسم</th><th>السعر</th><th>النقاط</th><th>الهدية</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody></tbody></table>
-      </div>
-    </section>
 
-    <!-- OFFERS -->
-    <section class="page hidden" data-page="offers">
-      <div class="card form-card">
-        <h3>إنشاء / تعديل عرض</h3>
-        <input type="hidden" id="offerId" />
-        <div class="grid-2 contact-grid">
-          <div><label>العنوان</label><input id="offerTitle" /></div>
-          <div><label>العملة</label><input id="offerCurrency" value="USD" /></div>
-          <div><label>السعر القديم (بالدولار)</label><input id="offerOldPrice" type="number" min="0" step="0.01" /></div>
-          <div><label>السعر الجديد (بالدولار)</label><input id="offerNewPrice" type="number" min="0" step="0.01" /></div>
-          <div><label>نسبة الخصم %</label><input id="offerDiscount" type="number" min="0" max="100" /></div>
-          <div><label>الباقة المرتبطة</label><select id="offerPackageId"><option value="">بدون باقة</option></select></div>
-          <div><label>معرّف منتج Google Play (منتج داخل التطبيق بسعر العرض)</label><input id="offerPlayProductId" dir="ltr" placeholder="مثال: points_1000_offer" pattern="[a-z0-9][a-z0-9_.]*" maxlength="139" /><small class="muted">الشراء يتم عبر Google Play فقط؛ اتركه فارغاً لعرض لا يُشترى.</small></div>
-          <div><label>الترتيب</label><input id="offerSort" type="number" min="0" value="0" /></div>
-          <div><label>الجنس المستهدف</label>
-            <select id="offerGender"><option>ALL</option><option>MALE</option><option>FEMALE</option></select>
-          </div>
-          <div><label>من يظهر له العرض</label><select id="offerAudience"><option value="ALL">الجميع</option><option value="SELECTED_USER">مستخدم محدد</option><option value="VIP_PRO">VIP PRO</option><option value="NEW_USERS">المستخدمون الجدد</option><option value="ACTIVE_TASKERS">المستخدمون النشطون</option><option value="INACTIVE">المستخدمون غير النشطين</option></select></div>
-          <div><label>المستخدم المحدد</label><select id="offerTargetUser"><option value="">بدون مستخدم محدد</option></select><small class="muted">اختر شخصًا بعينه، أو استخدم جمهورًا مثل VIP PRO / النشطين.</small></div>
-          <div><label>أقل عدد مهام</label><input id="offerMinTasks" type="number" min="0" value="0" /></div>
-          <div><label>أقصى عدد مهام</label><input id="offerMaxTasks" type="number" min="0" /></div>
-          <div><label>نقاط العرض (اختياري)</label><input id="offerPoints" type="number" min="0" placeholder="اتركه فارغاً لاستخدام نقاط الباقة" /></div>
-          <div><label>أقصى مرات استخدام للمستخدم</label><input id="offerMaxClaims" type="number" min="1" value="1" /></div>
-          <div><label><input type="checkbox" id="offerNotify" checked /> أرسل إشعاراً عند ظهوره</label></div>
-          <div><label>الدولة المستهدفة (ISO أو WORLDWIDE)</label><input id="offerCountry" value="WORLDWIDE" /></div>
-          <div><label>وقت بدء العرض</label><input id="offerStart" type="datetime-local" /></div>
-          <div><label>وقت انتهاء العرض</label><input id="offerEnd" type="datetime-local" /></div>
-        </div>
-        <label style="margin-top:8px"><input type="checkbox" id="offerActive" checked /> مفعّل</label>
-        <label>الوصف</label>
-        <textarea id="offerDesc" rows="2"></textarea>
-        <button id="offerSave" class="primary" style="margin-top:10px">حفظ العرض</button>
-        <button id="offerNew" class="primary" style="margin-top:10px;background:#334155">عرض جديد</button>
-      </div>
-      <div class="card table-wrap" style="margin-top:16px">
-        <div class="toolbar"><h3 style="margin:0">العروض</h3><button id="offersRefresh" class="primary">تحديث</button></div>
-        <table id="offersTable">
-          <thead><tr><th>العنوان</th><th>السعر</th><th>الخصم</th><th>الجنس</th><th>الدولة</th><th>مفعّل</th><th>إجراءات</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </section>
 
     <!-- AD ANALYTICS -->
     <section class="page hidden" data-page="adAnalytics">
@@ -606,24 +509,21 @@
     <section class="page hidden" data-page="vip">
       <div class="grid-2">
         <div class="card form-card">
-          <h3>👑 منح VIP PRO مباشرة</h3>
+          <h3>👑 منح VIP مجاناً</h3>
           <label>اختر المستخدم</label><select id="vipGrantUser"><option value="">اختر مستخدماً</option></select>
           <div class="grid-2 contact-grid">
             <div><label>المدة بالأيام</label><input id="vipGrantDays" type="number" min="1" value="30" /></div>
-            <div><label>السعر المسجل (USD)</label><input id="vipGrantPrice" type="number" min="0" step="0.01" value="0" /></div>
           </div>
           <label>ملاحظة</label><input id="vipGrantNote" placeholder="هدية / تعويض / عرض خاص" />
           <button id="vipGrantSave" class="primary">منح VIP للمستخدم</button>
         </div>
         <div class="card form-card">
-          <h3>إضافة باقات VIP PRO</h3>
+          <h3>مُدد VIP (تُمنح مجاناً من العجلات أو الإدارة)</h3>
           <div id="vipPlansEditor"></div>
-          <button id="vipPlanAdd" type="button">+ إضافة باقة</button>
+          <button id="vipPlanAdd" type="button">+ إضافة مدة</button>
           <button id="vipPlansSave" class="primary">حفظ باقات VIP</button>
         </div>
       </div>
-      <div class="card table-wrap" style="margin-top:16px"><div class="toolbar"><h3 style="margin:0">طلبات VIP PRO</h3><button id="vipRefresh" class="primary">تحديث</button></div>
-      <table id="vipTable"><thead><tr><th>المستخدم</th><th>السعر</th><th>الطريقة</th><th>رقم المعاملة / الإثبات</th><th>الحالة</th><th>تاريخ الطلب</th><th>إجراء</th></tr></thead><tbody></tbody></table></div>
     </section>
 
     <section class="page hidden" data-page="admins">
@@ -638,7 +538,7 @@
         <label>الصلاحيات</label>
         <p class="muted" style="margin:4px 0">بدون اختيار = صلاحيات الدور الافتراضية (أقل صلاحية). الصلاحيات المعلّمة بـ ⚠️ لا تُمنح افتراضياً أبداً.</p>
         <select id="adminPermissions" multiple size="12" style="width:100%">
-          <option value="dashboard">الإحصائيات</option><option value="users">المستخدمون</option><option value="campaigns">الحملات</option><option value="purchases">المدفوعات</option><option value="reports">البلاغات</option><option value="notifications">الإشعارات</option><option value="logs">السجلات</option><option value="ads">الإعلانات</option><option value="packages">الباقات</option><option value="offers">العروض</option><option value="rewards">المكافآت</option><option value="analytics">إحصائيات الإعلانات</option><option value="settings">الإعدادات</option><option value="wheels">العجلات والمسابقات</option><option value="points">إدارة النقاط</option><option value="points_bulk">⚠️ المنح الجماعي</option><option value="referrals">إدارة الإحالات</option><option value="referrals_reset">⚠️ إعادة تعيين الإحالات</option><option value="vip">إدارة VIP</option><option value="payments">المدفوعات والمعاملات</option><option value="maintenance">الصيانة والتحديثات</option><option value="email">البريد وسجله</option><option value="password_reset_reveal">⚠️ كشف رمز الاستعادة الاحتياطي</option><option value="audit">سجل التدقيق</option><option value="*">كل الصلاحيات</option>
+          <option value="dashboard">الإحصائيات</option><option value="users">المستخدمون</option><option value="campaigns">الحملات</option><option value="reports">البلاغات</option><option value="notifications">الإشعارات</option><option value="logs">السجلات</option><option value="ads">الإعلانات</option><option value="rewards">المكافآت</option><option value="analytics">إحصائيات الإعلانات</option><option value="settings">الإعدادات</option><option value="wheels">العجلات والمسابقات</option><option value="points">إدارة النقاط</option><option value="points_bulk">⚠️ المنح الجماعي</option><option value="referrals">إدارة الإحالات</option><option value="referrals_reset">⚠️ إعادة تعيين الإحالات</option><option value="vip">إدارة VIP</option><option value="maintenance">الصيانة والتحديثات</option><option value="email">البريد وسجله</option><option value="password_reset_reveal">⚠️ كشف رمز الاستعادة الاحتياطي</option><option value="audit">سجل التدقيق</option><option value="*">كل الصلاحيات</option>
         </select>
         <button id="adminCreate" class="primary">إنشاء المدير</button>
       </div>
@@ -650,7 +550,6 @@
     <section class="page hidden" data-page="points"></section>
     <section class="page hidden" data-page="referralsAdmin"></section>
     <section class="page hidden" data-page="vipAdmin"></section>
-    <section class="page hidden" data-page="paymentsV16"></section>
     <section class="page hidden" data-page="emailCenter"></section>
     <section class="page hidden" data-page="legalLinks"></section>
     <section class="page hidden" data-page="audit"></section>
