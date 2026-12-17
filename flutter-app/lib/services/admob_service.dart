@@ -50,9 +50,75 @@ class AdMobService {
   String get interstitialAdUnitId =>
       _stringValue('interstitialUnitId', _fallbackInterstitialAdUnitId);
 
+  bool _privacyOptionsRequired = false;
+
+  /// True when the user is in a region (EEA, UK, Switzerland...) where Google requires a way to change the
+  /// ad consent choice at any time. Settings shows the "ad privacy options" entry only then.
+  bool get privacyOptionsRequired => _privacyOptionsRequired;
+
   Future<InitializationStatus> initialize() async {
     await _loadRemoteConfig();
+    await gatherConsent();
     return MobileAds.instance.initialize();
+  }
+
+  /// Google User Messaging Platform (UMP): asks for GDPR / US-state ad consent where the law requires it,
+  /// before any ad request. Never throws and never blocks start-up for more than [timeout]: when the form
+  /// cannot be shown (offline, no message configured in AdMob) the SDK still serves the ads it is allowed to.
+  Future<void> gatherConsent({Duration timeout = const Duration(seconds: 12)}) async {
+    final done = Completer<void>();
+    void finish() {
+      if (!done.isCompleted) done.complete();
+    }
+
+    try {
+      ConsentInformation.instance.requestConsentInfoUpdate(
+        ConsentRequestParameters(),
+        () async {
+          try {
+            await ConsentForm.loadAndShowConsentFormIfRequired((FormError? error) {
+              if (error != null) debugPrint('[ads] consent form: ${error.errorCode} ${error.message}');
+              finish();
+            });
+          } catch (error) {
+            debugPrint('[ads] consent form failed: $error');
+            finish();
+          }
+        },
+        (FormError error) {
+          debugPrint('[ads] consent info update failed: ${error.errorCode} ${error.message}');
+          finish();
+        },
+      );
+      await done.future.timeout(timeout, onTimeout: () {});
+      await _refreshPrivacyOptionsRequirement();
+    } catch (error) {
+      debugPrint('[ads] consent failed: $error');
+    }
+  }
+
+  Future<void> _refreshPrivacyOptionsRequirement() async {
+    try {
+      final status = await ConsentInformation.instance.getPrivacyOptionsRequirementStatus();
+      _privacyOptionsRequired = status == PrivacyOptionsRequirementStatus.required;
+    } catch (_) {
+      _privacyOptionsRequired = false;
+    }
+  }
+
+  /// Opens Google's form where the user changes the ad consent choice (Settings -> ad privacy options).
+  Future<void> showPrivacyOptionsForm() async {
+    final done = Completer<void>();
+    try {
+      await ConsentForm.showPrivacyOptionsForm((FormError? error) {
+        if (error != null) debugPrint('[ads] privacy options form: ${error.errorCode} ${error.message}');
+        if (!done.isCompleted) done.complete();
+      });
+      await done.future.timeout(const Duration(minutes: 10), onTimeout: () {});
+    } catch (error) {
+      debugPrint('[ads] privacy options form failed: $error');
+    }
+    await _refreshPrivacyOptionsRequirement();
   }
 
   Future<void> loadUserAdConfig() async {

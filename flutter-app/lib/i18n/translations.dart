@@ -234,6 +234,7 @@ const Map<String, List<String>> kTr = <String, List<String>>{
   'الإشعارات الفورية': ['Instant notifications', 'Notifications instantanées'],
   'مفعّلة عبر Socket.io': ['Enabled via Socket.io', 'Activées via Socket.io'],
   'سياسة الخصوصية': ['Privacy policy', 'Politique de confidentialité'],
+  'خيارات خصوصية الإعلانات': ['Ad privacy options', 'Options de confidentialité des annonces'],
   'الشروط والأحكام': ['Terms & conditions', 'Conditions générales'],
   'تسجيل الخروج': ['Sign out', 'Se déconnecter'],
   'لا توجد طرق دفع متاحة حالياً.': ['No payment methods available right now.', 'Aucun moyen de paiement disponible pour le moment.'],
