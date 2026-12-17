@@ -459,12 +459,29 @@ async function loadPlayCatalog(refresh) {
     }).join('');
     box.innerHTML = `<div class="toolbar"><h3 style="margin:0">منتجات Google Play</h3>
         <button class="primary" id="playCatalogRefresh">قراءة Play Console الآن</button>
-        <button id="playSweepNow">مزامنة الاشتراكات والاستردادات الآن</button></div>
+        <button id="playSweepNow">مزامنة الاشتراكات والاستردادات الآن</button>
+        <button id="playPermsNow">فحص صلاحيات مفتاح Google Play</button></div>
+      <div id="playPermsBox"></div>
       <div class="warn-list"><div class="warn-item ${d.checked ? 'info' : 'error'}">${d.checked ? `آخر قراءة لـ Play Console: ${esc(d.checkedAt ? new Date(d.checkedAt).toLocaleString() : '')}${d.stale ? ' (قديمة: تعذرت القراءة الأخيرة)' : ''}` : `تعذرت قراءة Play Console (${esc(d.error || 'غير مهيّأ')}): لا يُعرض أي منتج للبيع حتى تنجح القراءة.`}</div></div>
       <p class="muted">يُعرض المنتج في التطبيق فقط إذا كان مفعّلاً هنا <b>ونشطاً</b> في Play Console. السعر الذي يدفعه المشتري هو سعر Play Console (يظهر في التطبيق من Google Play بعملة المستخدم)؛ السعر هنا مرجعي.</p>
       <div class="table-wrap"><table><thead><tr><th>النوع</th><th>الاسم</th><th>معرّف المنتج</th><th>السعر المرجعي</th><th>النقاط / الميزة</th><th>في TIKBOZ</th><th>في Play</th><th>في التطبيق</th></tr></thead><tbody>${rows}</tbody></table></div>
       ${(d.unusedInPlay || []).length ? `<p class="muted">منتجات في Play غير مرتبطة بشيء هنا: ${(d.unusedInPlay || []).map((x) => `<code>${esc(x.productId)}</code>`).join(' ')}</p>` : ''}`;
     document.getElementById('playCatalogRefresh').onclick = () => loadPlayCatalog(true);
+    document.getElementById('playPermsNow').onclick = async () => {
+      const pb = document.getElementById('playPermsBox');
+      pb.innerHTML = '<div class="muted">…</div>';
+      try {
+        const r = await api('/admin/payments/play-permissions');
+        const RES = { ALLOWED: ['green', 'مسموح'], DENIED: ['red', 'مرفوض'], ERROR: ['warn', 'خطأ'] };
+        pb.innerHTML = !r.configured
+          ? `<div class="result-box bad">المفتاح GOOGLE_PLAY_SERVICE_ACCOUNT_JSON غير مضبوط على الخادم أو غير صالح: لا يمكن التحقق من أي شراء.</div>`
+          : `<div class="result-box ${r.ok ? 'ok' : 'bad'}">${r.ok ? 'المفتاح يعمل: الخادم يستطيع التحقق من المشتريات وقراءة الاستردادات.' : 'ينقص المفتاح صلاحية: امنحها لحساب الخدمة في Play Console ← Users and permissions.'}</div>
+            <div class="table-wrap"><table><thead><tr><th>العملية</th><th>الصلاحية المطلوبة في Play Console</th><th>النتيجة</th></tr></thead><tbody>${(r.checks || []).map((c) => {
+              const x = RES[c.result] || RES.ERROR;
+              return `<tr><td>${esc(c.name)}</td><td>${esc(c.needs)}</td><td><span class="badge ${x[0]}">${x[1]}</span>${c.httpStatus ? ` <small>HTTP ${esc(c.httpStatus)}</small>` : ''}</td></tr>`;
+            }).join('')}</tbody></table></div>`;
+      } catch (e) { pb.innerHTML = `<div class="result-box bad">${esc(e.message)}</div>`; }
+    };
     document.getElementById('playSweepNow').onclick = async () => {
       try { const r = await api('/admin/payments/play-sweep', { method: 'POST', body: {} }); toast(`تمت المزامنة: ${r.synced || 0} اشتراك، ${r.refunded || 0} استرداد نقاط، ${r.revoked || 0} إلغاء VIP`, 'success'); }
       catch (e) { toast(e.message, 'err'); }

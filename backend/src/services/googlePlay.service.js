@@ -39,12 +39,18 @@ const billingAccountId = (userId) => sha256(`tikboz:${userId}`);
 
 /* ------------------------------------------------------------------ Google Play Developer API client */
 
+/** The key as downloaded from Google Cloud (JSON), or the same JSON base64-encoded (as some secret stores keep it). */
+function parseServiceAccount(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  try { return JSON.parse(text.startsWith('{') ? text : Buffer.from(text, 'base64').toString('utf8')); } catch { return null; }
+}
+
 function serviceAccount() {
   if (!env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) {
     throw new AppError('لم يتم إعداد التحقق من Google Play على الخادم.', 503, 'GOOGLE_PLAY_NOT_CONFIGURED');
   }
-  let account;
-  try { account = JSON.parse(env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON); } catch { account = null; }
+  const account = parseServiceAccount(env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON);
   if (!account || !account.client_email || !account.private_key) {
     throw new AppError('إعداد حساب خدمة Google Play غير صالح.', 503, 'GOOGLE_PLAY_CONFIG_INVALID');
   }
@@ -134,7 +140,40 @@ const googleApi = {
 let api = googleApi;
 /** Tests only: replaces the Google Play Developer API client (pass null to restore the real one). */
 function setApiClient(client) { api = client || googleApi; cachedToken = null; availCache = null; lastSweep = 0; }
-function isConfigured() { return api !== googleApi || Boolean(env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON); }
+function isConfigured() {
+  if (api !== googleApi) return true;
+  const a = parseServiceAccount(env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON);
+  return Boolean(a && a.client_email && a.private_key);
+}
+
+/**
+ * v1.9: what the server's service account may do, with harmless read calls (a made-up purchase token is never valid:
+ * Google answers 400/404 when the account may look, 401/403 when it may not). Never throws, never writes.
+ */
+async function permissionCheck() {
+  const out = { configured: isConfigured(), packageName: env.GOOGLE_PLAY_PACKAGE_NAME, ok: false, checks: [] };
+  if (!out.configured) return { ...out, error: 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON is missing or not a service-account key' };
+  const account = parseServiceAccount(env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) || {};
+  out.serviceAccountDomain = String(account.client_email || '').split('@')[1] || null;
+  const fake = 'tikboz-permission-check-not-a-real-token';
+  const check = async (name, needs, fn) => {
+    const r = { name, needs };
+    try { await fn(); r.result = 'ALLOWED'; } catch (e) {
+      const status = (e && e.data && e.data.status) || (e && e.statusCode) || null;
+      if (status === 400) r.result = 'ALLOWED';
+      else if (status === 401 || status === 403) r.result = 'DENIED';
+      else { r.result = 'ERROR'; r.error = (e && e.code) || String(e && e.message || e); }
+      if (status) r.httpStatus = status;
+    }
+    out.checks.push(r);
+  };
+  await check('read store products', 'View app information', () => api.listCatalog());
+  await check('verify a one-time purchase', 'Manage orders and subscriptions', () => api.getProduct('points_100k', fake));
+  await check('verify a subscription', 'Manage orders and subscriptions', () => api.getSubscription(fake));
+  await check('read refunds (voided purchases)', 'View financial data', () => api.listVoided(Date.now() - 60 * 60 * 1000));
+  out.ok = out.checks.every((c) => c.result === 'ALLOWED');
+  return out;
+}
 
 /* ------------------------------------------------------------------ purchase token at rest (v1.9) */
 
@@ -714,6 +753,7 @@ async function handleRtdn(req) {
 }
 
 module.exports = {
+  parseServiceAccount, permissionCheck,
   PROVIDER, ENTITLED_STATES, tokenHash, billingAccountId, setApiClient, setKeysProvider, isConfigured, catalog,
   verifyProductPurchase, verifySubscription, syncSubscriptionToken, revokeSubscriptionToken, refundProductToken,
   restore, handleRtdn, verifyPushJwt, subscriptionRow,
