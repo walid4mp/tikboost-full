@@ -1,7 +1,6 @@
 // "Sign out" can be tapped again and again while a slow (cold-starting) server answers. The taps must join the
 // sign-out already running instead of each sending its own /auth/logout (the server logs showed such a burst).
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';

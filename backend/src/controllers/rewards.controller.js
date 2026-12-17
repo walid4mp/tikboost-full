@@ -10,6 +10,7 @@ const {
 const {
   buildGamificationProfile,
   claimDailyLogin,
+  serialisedClaim,
   buildChestStatus,
   openDailyChest,
   buildDailyTaskStatus,
@@ -77,7 +78,7 @@ const levels = asyncHandler(async (req, res) => {
 });
 
 const claimLevel = asyncHandler(async (req, res) => {
-  const result = await claimLevelReward(req.user.id, req.params.key);
+  const result = await serialisedClaim(req.user.id, () => claimLevelReward(req.user.id, req.params.key));
   res.json({ success: true, rewardPoints: result.rewardPoints.toString(), item: result.item, balance: result.user.points.toString() });
 });
 
@@ -113,17 +114,15 @@ const startDailyReward = asyncHandler(async (req, res) => {
 const claimDailyReward = asyncHandler(async (req, res) => {
   const sessionId = String(req.body.sessionId || '').trim();
   if (!sessionId) throw new AppError('sessionId required', 400);
+  const claimSettings = await getSettings();
 
   const reward = await prisma.$transaction(async (tx) => {
     const session = await tx.rewardSession.findUnique({ where: { id: sessionId } });
     validateSession(session, req.user.id, DAILY_REWARD);
 
-    await tx.rewardSession.update({
-      where: { id: session.id },
-      data: { status: 'CLAIMED', claimedAt: new Date() },
-    });
+    await markSessionClaimed(tx, session);
 
-    await tx.dailyUsage.upsert({
+    const usageRow = await tx.dailyUsage.upsert({
       where: { userId_dayKey: { userId: req.user.id, dayKey: session.dayKey } },
       update: {
         rewardedAdsClaimed: { increment: 1 },
@@ -136,6 +135,10 @@ const claimDailyReward = asyncHandler(async (req, res) => {
         rewardedAdPoints: session.points,
       },
     });
+    // Several sessions started in parallel must not pay past the daily limit (rolls the claim back).
+    if (Number(usageRow.rewardedAdsClaimed) > Number(claimSettings.rewards.dailyRewardAdsLimit)) {
+      throw new AppError('لقد وصلت إلى الحد الأقصى للإعلانات اليومية. عد غداً للحصول على المزيد من النقاط.', 429, 'DAILY_AD_LIMIT_REACHED');
+    }
 
     return session;
   });
@@ -191,17 +194,15 @@ const startWheelExtraSpin = asyncHandler(async (req, res) => {
 const claimWheelExtraSpin = asyncHandler(async (req, res) => {
   const sessionId = String(req.body.sessionId || '').trim();
   if (!sessionId) throw new AppError('sessionId required', 400);
+  const claimSettings = await getSettings();
 
   await prisma.$transaction(async (tx) => {
     const session = await tx.rewardSession.findUnique({ where: { id: sessionId } });
     validateSession(session, req.user.id, EXTRA_WHEEL);
 
-    await tx.rewardSession.update({
-      where: { id: session.id },
-      data: { status: 'CLAIMED', claimedAt: new Date() },
-    });
+    await markSessionClaimed(tx, session);
 
-    await tx.dailyUsage.upsert({
+    const usageRow = await tx.dailyUsage.upsert({
       where: { userId_dayKey: { userId: req.user.id, dayKey: session.dayKey } },
       update: { wheelExtraSpinsEarned: { increment: session.extraSpins } },
       create: {
@@ -210,6 +211,9 @@ const claimWheelExtraSpin = asyncHandler(async (req, res) => {
         wheelExtraSpinsEarned: session.extraSpins,
       },
     });
+    if (Number(usageRow.wheelExtraSpinsEarned) > Number(claimSettings.wheel.maxExtraSpinsPerDay)) {
+      throw new AppError('لقد وصلت إلى الحد الأقصى للتدويرات الإضافية اليوم.', 429, 'WHEEL_EXTRA_LIMIT_REACHED');
+    }
   });
 
   const settings = await getSettings();
@@ -222,7 +226,7 @@ const claimWheelExtraSpin = asyncHandler(async (req, res) => {
 });
 
 const claimLoginReward = asyncHandler(async (req, res) => {
-  const result = await claimDailyLogin(req.user.id);
+  const result = await serialisedClaim(req.user.id, () => claimDailyLogin(req.user.id));
   res.json({
     success: true,
     rewardPoints: result.rewardPoints.toString(),
@@ -238,7 +242,7 @@ const chestStatus = asyncHandler(async (req, res) => {
 });
 
 const openChest = asyncHandler(async (req, res) => {
-  const result = await openDailyChest(req.user.id);
+  const result = await serialisedClaim(req.user.id, () => openDailyChest(req.user.id));
   res.json({
     success: true,
     type: result.type,
@@ -259,7 +263,7 @@ const dailyTasks = asyncHandler(async (req, res) => {
 const claimTaskReward = asyncHandler(async (req, res) => {
   const key = String(req.params.key || '').trim();
   if (!key) throw new AppError('Task key required', 400);
-  const result = await claimDailyTask(req.user.id, key);
+  const result = await serialisedClaim(req.user.id, () => claimDailyTask(req.user.id, key));
   res.json({ success: true, rewardPoints: result.rewardPoints.toString(), item: result.item, balance: result.user.points.toString() });
 });
 
@@ -269,7 +273,7 @@ const completeManualTask = asyncHandler(async (req, res) => {
   const settings = await getSettings();
   const configured = Array.isArray(settings.dailyTasks?.items) && settings.dailyTasks.items.some((item) => item.key === key && ['manual_share', 'review_app'].includes(item.type));
   if (!configured) throw new AppError('Manual task not found', 404, 'MANUAL_TASK_NOT_FOUND');
-  await markManualTask(req.user.id, key);
+  await serialisedClaim(req.user.id, () => markManualTask(req.user.id, key));
   const usage = await getOrCreateDailyUsage(req.user.id);
   const state = await getUserState(req.user.id);
   const dayCounters = await getCounters(req.user.id, prisma, startOfUtcDay());
@@ -285,7 +289,7 @@ const achievements = asyncHandler(async (req, res) => {
 const claimAchievementReward = asyncHandler(async (req, res) => {
   const key = String(req.params.key || '').trim();
   if (!key) throw new AppError('Achievement key required', 400);
-  const result = await claimAchievement(req.user.id, key);
+  const result = await serialisedClaim(req.user.id, () => claimAchievement(req.user.id, key));
   res.json({ success: true, rewardPoints: result.rewardPoints.toString(), item: result.item, balance: result.user.points.toString() });
 });
 
@@ -326,6 +330,18 @@ async function createSession({ userId, type, points, extraSpins, expiryMinutes }
       expiresAt,
     },
   });
+}
+
+/**
+ * Marks a STARTED session as CLAIMED atomically: of two parallel claims of the same session only one
+ * updates the row, the other gets 409 and its transaction (and its reward) is rolled back.
+ */
+async function markSessionClaimed(tx, session) {
+  const done = await tx.rewardSession.updateMany({
+    where: { id: session.id, status: 'STARTED' },
+    data: { status: 'CLAIMED', claimedAt: new Date() },
+  });
+  if (done.count !== 1) throw new AppError('Reward session already used', 409);
 }
 
 function validateSession(session, userId, expectedType) {
@@ -374,7 +390,7 @@ const weekly = asyncHandler(async (req, res) => {
 });
 
 const claimWeekly = asyncHandler(async (req, res) => {
-  const result = await claimWeeklyChallenge(req.user.id, req.params.key);
+  const result = await serialisedClaim(req.user.id, () => claimWeeklyChallenge(req.user.id, req.params.key));
   res.json({ success: true, rewardPoints: result.rewardPoints.toString(), item: result.item, balance: result.user.points.toString() });
 });
 

@@ -8,6 +8,7 @@ import '../config/app_theme.dart';
 import '../i18n/tr_text.dart';
 import '../providers/auth_provider.dart';
 import '../providers/theme_provider.dart';
+import '../services/admob_service.dart';
 import '../services/sound_service.dart';
 
 const _adminRoles = ['ADMIN', 'SUPER_ADMIN', 'MODERATOR', 'FINANCE'];
@@ -111,6 +112,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             title: const Text('سياسة الخصوصية'),
             onTap: () async { await SoundService.instance.playTap(); launchUrl(Uri.parse(AppConfig.privacyUrl), mode: LaunchMode.externalApplication); },
           ),
+          if (AdMobService.instance.privacyOptionsRequired)
+            ListTile(
+              leading: const Icon(Icons.ads_click, color: AppColors.blue),
+              title: const Text('خيارات خصوصية الإعلانات'),
+              onTap: () async {
+                await SoundService.instance.playTap();
+                await AdMobService.instance.showPrivacyOptionsForm();
+                if (mounted) setState(() {});
+              },
+            ),
           ListTile(
             leading: const Icon(Icons.description, color: AppColors.blue),
             title: const Text('الشروط والأحكام'),

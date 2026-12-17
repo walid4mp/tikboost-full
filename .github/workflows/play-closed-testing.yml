@@ -1,0 +1,209 @@
+name: Google Play - Closed testing
+
+# Builds the signed Google Play bundle (com.whsto.tikboz), runs every test, uploads it to a CLOSED testing
+# track with the Google Play Developer API and reads the track back to prove the release is there.
+# It never publishes to production (tools/play/play.mjs refuses the production track).
+#
+# Secrets: GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#          ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, ADMOB_APP_ID (optional: without it the AdMob TEST app id is used)
+
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: "Closed testing track (alpha = the default Closed testing track)"
+        default: alpha
+        required: true
+  # Only on purpose: a v* tag or "Run workflow". A merge to main never uploads to Google Play.
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-closed-testing
+  cancel-in-progress: false
+
+env:
+  PLAY_PACKAGE_NAME: com.whsto.tikboz
+  PLAY_TRACK: ${{ github.event.inputs.track || 'alpha' }}
+  FLUTTER_VERSION: "3.50.3"
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tikboz_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready -U postgres -d tikboz_test"
+          --health-interval=10s --health-timeout=5s --health-retries=5
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run prisma:verify-client
+      - run: npx prisma migrate deploy --schema=prisma/schema.prisma
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/tikboz_test?schema=public
+      - run: npm run test:ci
+      - run: npm run check:syntax
+      - name: Play API client (offline test)
+        working-directory: .
+        run: node --test tools/play/play.test.mjs
+
+  build-upload:
+    runs-on: ubuntu-latest
+    needs: backend-tests
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash  # bash -eo pipefail: a failing command before "| tee" fails the step
+    env:
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+      REQUIRE_RELEASE_SIGNING: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Check the secrets that a Play upload needs
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          missing=""
+          [ -n "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON" ] || missing="$missing GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"
+          [ -n "$KEYSTORE_BASE64" ] || missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -n "$ANDROID_KEYSTORE_PASSWORD" ] || missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -n "$ANDROID_KEY_ALIAS" ] || missing="$missing ANDROID_KEY_ALIAS"
+          [ -n "$ANDROID_KEY_PASSWORD" ] || missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then echo "::error::Missing GitHub secrets:$missing"; exit 1; fi
+          if [ -z "$ADMOB_APP_ID" ]; then
+            echo "::warning::ADMOB_APP_ID is not set: the bundle carries Google's AdMob TEST app id (no ad revenue). Add the real id before production."
+          fi
+
+      - name: Google Play access and next versionCode
+        id: vc
+        run: |
+          MIN=$(grep -E '^version:' flutter-app/pubspec.yaml | sed -E 's/.*\+([0-9]+).*/\1/')
+          node tools/play/play.mjs next-version-code --min "$MIN" > "$RUNNER_TEMP/vc.json"
+          cat "$RUNNER_TEMP/vc.json"
+          echo "code=$(node -p "require('$RUNNER_TEMP/vc.json').nextVersionCode")" >> "$GITHUB_OUTPUT"
+          echo "name=$(grep -E '^version:' flutter-app/pubspec.yaml | sed -E 's/version: *([^+]+).*/\1/')" >> "$GITHUB_OUTPUT"
+
+      - name: Decode and verify the upload keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.jks"
+          keytool -list -keystore "$RUNNER_TEMP/upload-keystore.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > /dev/null
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload-keystore.jks" >> "$GITHUB_ENV"
+          echo "Upload keystore verified."
+
+      - name: Flutter dependencies
+        working-directory: flutter-app
+        run: flutter pub get
+
+      - name: Flutter analyze
+        working-directory: flutter-app
+        run: flutter analyze --no-fatal-infos
+
+      - name: Flutter tests
+        working-directory: flutter-app
+        run: flutter test
+
+      - name: Build the signed Google Play bundle
+        working-directory: flutter-app
+        run: |
+          flutter build appbundle --release \
+            --build-name=${{ steps.vc.outputs.name }} \
+            --build-number=${{ steps.vc.outputs.code }} \
+            --dart-define=API_BASE_URL=https://tikboost-api-v2.onrender.com/api \
+            --dart-define=SOCKET_URL=https://tikboost-api-v2.onrender.com \
+            --dart-define=DISTRIBUTION_CHANNEL=play
+
+      - name: Verify the bundle (package, version, SDK levels, signature)
+        id: verify_aab
+        run: |
+          set -euo pipefail
+          AAB=flutter-app/build/app/outputs/bundle/release/app-release.aab
+          test -s "$AAB"
+          curl -sSfL -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+          java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle "$AAB" > "$RUNNER_TEMP/manifest.xml"
+          PKG=$(java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle "$AAB" --xpath /manifest/@package)
+          VC=$(java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle "$AAB" --xpath /manifest/@android:versionCode)
+          TSDK=$(java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle "$AAB" --xpath /manifest/uses-sdk/@android:targetSdkVersion)
+          echo "package=$PKG versionCode=$VC targetSdk=$TSDK"
+          [ "$PKG" = "$PLAY_PACKAGE_NAME" ] || { echo "::error::package is $PKG, expected $PLAY_PACKAGE_NAME"; exit 1; }
+          [ "$VC" = "${{ steps.vc.outputs.code }}" ] || { echo "::error::versionCode is $VC"; exit 1; }
+          [ "$TSDK" -ge 35 ] || { echo "::error::targetSdkVersion $TSDK is below Google Play's requirement (35)"; exit 1; }
+          echo "Permissions:"; grep -o 'android:name="android.permission[^"]*"\|android:name="com.google.android.gms.permission[^"]*"' "$RUNNER_TEMP/manifest.xml" | sort -u
+          keytool -printcert -jarfile "$AAB" | grep -E "Owner|SHA256:" | head -2
+          jarsigner -verify "$AAB" | tail -1
+          sha256sum "$AAB" | tee "$AAB.sha256"
+          echo "Upload certificate SHA-256 must match the upload key registered in Play Console (App integrity)."
+
+      - name: Upload AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tikboz-play-aab-${{ steps.vc.outputs.code }}
+          path: |
+            flutter-app/build/app/outputs/bundle/release/app-release.aab
+            flutter-app/build/app/outputs/bundle/release/app-release.aab.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload to Google Play (${{ env.PLAY_TRACK }})
+        run: |
+          node tools/play/play.mjs upload \
+            --aab flutter-app/build/app/outputs/bundle/release/app-release.aab \
+            --track "$PLAY_TRACK" \
+            --name "${{ steps.vc.outputs.name }} (${{ steps.vc.outputs.code }})" \
+            --status completed | tee "$RUNNER_TEMP/upload.json"
+
+      - name: Verify the release is on the track
+        run: |
+          node tools/play/play.mjs verify --track "$PLAY_TRACK" --version-code "${{ steps.vc.outputs.code }}" | tee "$RUNNER_TEMP/verify.json"
+
+      - name: In-app products present in Play Console (information)
+        continue-on-error: true
+        run: node tools/play/play.mjs products | tee "$RUNNER_TEMP/products.json"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Google Play closed testing"
+            echo "- package: \`$PLAY_PACKAGE_NAME\`, track: \`$PLAY_TRACK\`, versionCode: \`${{ steps.vc.outputs.code }}\`"
+            for f in upload verify products; do
+              if [ -f "$RUNNER_TEMP/$f.json" ]; then echo "### $f"; echo '```json'; cat "$RUNNER_TEMP/$f.json"; echo '```'; fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

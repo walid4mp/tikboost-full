@@ -1,7 +1,6 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart' show TickerCanceled, TickerFuture;
 
 import '../i18n/i18n.dart' show tr;
 import '../services/sound_service.dart';

@@ -52,4 +52,18 @@ const adminLoginLimiter = rateLimit({
   message: { success: false, code: 'RATE_LIMIT_ADMIN_LOGIN', message: 'محاولات دخول كثيرة. انتظر 15 دقيقة ثم حاول مجدداً.' },
 });
 
-module.exports = { forgotPasswordLimiter, resetPasswordLimiter, adminLoginLimiter };
+/**
+ * App sign-in (e-mail + password): 10 failed attempts per email+IP per 15 minutes. Successful sign-ins
+ * are not counted, so a user who mistypes once is never blocked; password guessing is.
+ */
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: parseInt(process.env.LOGIN_FAILED_LIMIT || '10', 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: keyByIpEmail,
+  skipSuccessfulRequests: true,
+  message: { success: false, code: 'RATE_LIMIT_LOGIN', message: 'محاولات دخول خاطئة كثيرة. انتظر 15 دقيقة ثم حاول مجدداً.' },
+});
+
+module.exports = { forgotPasswordLimiter, resetPasswordLimiter, adminLoginLimiter, loginLimiter };
