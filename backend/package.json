@@ -7,7 +7,7 @@
     "node": ">=18.0.0"
   },
   "scripts": {
-    "postinstall": "npm run prisma:generate",
+    "postinstall": "npm run prisma:generate && node src/scripts/pre-migrate-snapshot.js",
     "prisma:verify-client": "node src/scripts/verify-prisma-client.js",
     "prestart": "npm run prisma:generate && npm run prisma:verify-client",
     "start": "node src/server.js",

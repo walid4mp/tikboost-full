@@ -16,6 +16,13 @@ const FINAL = ['APPROVED', 'FAILED', 'CANCELLED', 'REFUNDED'];
 /** PENDING (or REJECTED, when an admin changes his mind) -> APPROVED + points. Returns { purchase, credited }. */
 async function approve(purchaseId, { providerRef = null, actor = null, note = null, allowFromRejected = false, client = null } = {}) {
   const run = async (tx) => {
+    // v1.9: Google Play Billing is the only payment method. An old manual / PayPal / crypto request can no longer be
+    // approved (it can still be rejected, cancelled or refunded; its row stays as history). Google Play purchases are
+    // created APPROVED by the server after Google confirmed them, never approved by hand.
+    const target = await tx.purchase.findUnique({ where: { id: purchaseId }, select: { method: true, status: true } });
+    if (target && target.method !== 'google_play' && target.status !== 'APPROVED') {
+      throw new AppError('طرق الدفع القديمة أُزيلت: لا يمكن اعتماد هذا الطلب. يمكن رفضه فقط، والتعويض يتم عبر منح النقاط المسجّل.', 410, 'PAYMENT_METHOD_REMOVED');
+    }
     const from = allowFromRejected ? ['PENDING', 'REJECTED'] : ['PENDING'];
     const moved = await tx.purchase.updateMany({
       where: { id: purchaseId, status: { in: from } },

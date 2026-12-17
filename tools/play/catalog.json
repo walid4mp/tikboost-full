@@ -22,8 +22,8 @@
     { "productId": "vip_pro_monthly", "basePlanId": "monthly",   "period": "P1M", "durationDays": 30,  "priceUsd": "9.99",  "bonusPerTask": 100, "sortOrder": 2, "badge": "الأكثر طلباً", "nameAr": "VIP PRO شهري",    "nameEn": "VIP PRO Monthly",
       "offer": { "offerId": "intro-50", "type": "intro_discount", "duration": "P1M", "relativeDiscount": 0.5 } },
     { "productId": "vip_quarterly",   "basePlanId": "quarterly", "period": "P3M", "durationDays": 90,  "priceUsd": "12.99", "bonusPerTask": 50,  "sortOrder": 3, "badge": "وفّر 13%",    "nameAr": "VIP ثلاثة أشهر",  "nameEn": "VIP 3 months" },
-    { "productId": "vip_yearly",      "basePlanId": "yearly",    "period": "P1Y", "durationDays": 365, "priceUsd": "39.99", "bonusPerTask": 60,  "sortOrder": 4, "badge": "وفّر 33%",    "nameAr": "VIP سنوي",        "nameEn": "VIP Yearly" },
-    { "productId": "vip_pro_yearly",  "basePlanId": "yearly",    "period": "P1Y", "durationDays": 365, "priceUsd": "79.99", "bonusPerTask": 120, "sortOrder": 5, "badge": "وفّر 33%",    "nameAr": "VIP PRO سنوي",    "nameEn": "VIP PRO Yearly" }
+    { "productId": "vip_yearly",      "basePlanId": "yearly",    "period": "P1Y", "durationDays": 365, "priceUsd": "39.99", "bonusPerTask": 50,  "sortOrder": 4, "badge": "وفّر 33%",    "nameAr": "VIP سنوي",        "nameEn": "VIP Yearly" },
+    { "productId": "vip_pro_yearly",  "basePlanId": "yearly",    "period": "P1Y", "durationDays": 365, "priceUsd": "79.99", "bonusPerTask": 100, "sortOrder": 5, "badge": "وفّر 33%",    "nameAr": "VIP PRO سنوي",    "nameEn": "VIP PRO Yearly" }
   ],
   "vipBenefitsAr": ["مكافأة إضافية على كل مهمة", "أولوية ظهور الحملات", "استهداف حسب الدولة والجنس", "شارة VIP"],
   "vipBenefitsEn": ["Extra points on every task", "Priority for your campaigns", "Country and gender targeting", "VIP badge"],

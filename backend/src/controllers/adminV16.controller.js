@@ -292,7 +292,7 @@ const vipUser = asyncHandler(async (req, res) => {
     vip.statusFor(user),
     prisma.vipSubscription.findMany({ where: { userId: user.id }, orderBy: { createdAt: 'desc' }, take: 50 }),
   ]);
-  res.json({ success: true, user: { ...user, points: big(user.points) }, status, history: history.map(({ notes, ...h }) => ({ ...h, remainingMs: h.remainingMs == null ? null : String(h.remainingMs) })) });
+  res.json({ success: true, user: { ...user, points: big(user.points) }, status, history: history.map(({ notes, tokenEnc: _t, ...h }) => ({ ...h, remainingMs: h.remainingMs == null ? null : String(h.remainingMs) })) });
 });
 const vipAction = asyncHandler(async (req, res) => {
   const b = req.body || {};
@@ -358,6 +358,54 @@ const getPaymentMethods = asyncHandler(async (_req, res) => {
 const putPaymentMethods = asyncHandler(async () => {
   throw new AppError('طرق الدفع الأخرى أُزيلت. Google Play هو طريقة الدفع الوحيدة.', 410, 'PAYMENT_METHOD_REMOVED');
 });
+/**
+ * v1.9: every product the server sells, with its state in Play Console (ACTIVE / INACTIVE / MISSING): a product is
+ * offered in the app only when it is ACTIVE there. Prices in TIKBOZ are reference prices; the buyer pays the price
+ * set in Play Console (shown in the app from Google Play).
+ */
+const playCatalogStatus = asyncHandler(async (req, res) => {
+  const gp = require('../services/googlePlay.service');
+  const store = await gp.playProducts({ force: req.method === 'POST' });
+  const byId = new Map((store.products || []).map((p) => [p.productId, p]));
+  const state = (id) => (store.all ? 'UNKNOWN' : !store.checked && !store.products.length ? 'UNKNOWN' : byId.has(id) ? (byId.get(id).active ? 'ACTIVE' : 'INACTIVE') : 'MISSING');
+  const s = await getSettings();
+  const [packages, offers] = await Promise.all([
+    prisma.pointPackage.findMany({ orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }] }),
+    prisma.offer.findMany({ where: { playProductId: { not: null } }, orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }] }),
+  ]);
+  const rows = [
+    ...packages.map((p) => ({ kind: 'points', id: p.id, productId: p.slug, name: p.name, priceCents: p.priceCents, points: String(BigInt(p.points) + BigInt(p.bonusPoints)), enabled: p.isActive })),
+    ...offers.map((o) => ({ kind: 'offer', id: o.id, productId: o.playProductId, name: o.title, priceCents: o.newPriceCents, points: o.pointsOverride != null ? String(o.pointsOverride) : null, enabled: o.isActive, endsAt: o.endsAt, maxClaimsPerUser: o.maxClaimsPerUser })),
+    ...(s.vipPro?.plans || []).map((p) => ({ kind: 'vip', id: p.key, productId: p.productId || p.key, name: p.name, priceCents: p.priceCents, period: p.period, bonusPerTask: p.bonusPerTask, enabled: p.enabled !== false })),
+  ].map((r) => ({ ...r, play: state(r.productId), playStates: byId.has(r.productId) ? byId.get(r.productId).states : [], onSale: r.enabled && (store.all || store.active.has(r.productId)) }));
+  const known = new Set(rows.map((r) => r.productId));
+  res.json({
+    success: true, configured: gp.isConfigured(), checked: Boolean(store.checked), stale: Boolean(store.stale), error: store.error || null,
+    checkedAt: store.at ? new Date(store.at).toISOString() : null,
+    rows, unusedInPlay: (store.products || []).filter((p) => !known.has(p.productId)).map((p) => ({ productId: p.productId, type: p.type, active: p.active })),
+  });
+});
+
+/** v1.9: re-reads ONE Google Play subscription from Google now (admin "sync"). */
+const playSubscriptionSync = asyncHandler(async (req, res) => {
+  const gp = require('../services/googlePlay.service');
+  const row = await prisma.vipSubscription.findUnique({ where: { id: req.params.id } });
+  if (!row || row.method !== 'google_play') throw new AppError('اشتراك Google Play غير موجود', 404, 'PLAY_SUBSCRIPTION_NOT_FOUND');
+  const token = gp.openToken(row.tokenEnc);
+  if (!token) throw new AppError('رمز الشراء غير محفوظ لهذا الاشتراك (أقدم من v1.9): يُحدَّث عند «استعادة المشتريات» من التطبيق أو بإشعار Google.', 409, 'PLAY_TOKEN_UNAVAILABLE');
+  const out = await gp.syncSubscriptionToken(token);
+  await prisma.adminLog.create({ data: { actorId: req.user.id, action: 'PLAY_SUBSCRIPTION_SYNC', target: row.userId, details: { subscriptionId: row.id, status: out.status || null }, ip: req.user.lastIp || '' } });
+  res.json({ success: true, ...out });
+});
+
+/** v1.9: runs the Google Play sweep now (subscriptions due + refunds since the last run). */
+const playSweep = asyncHandler(async (req, res) => {
+  const gp = require('../services/googlePlay.service');
+  const out = await gp.sweep(new Date(), { force: true });
+  await prisma.adminLog.create({ data: { actorId: req.user.id, action: 'PLAY_SWEEP', target: 'google_play', details: out, ip: req.user.lastIp || '' } });
+  res.json({ success: true, ...out });
+});
+
 const paymentTransactions = asyncHandler(async (req, res) => {
   res.json({ success: true, ...(await payments.listTransactions(req.query)) });
 });
@@ -394,7 +442,7 @@ const auditLog = asyncHandler(async (req, res) => {
   res.json({ success: true, items, total });
 });
 
-module.exports = {
+module.exports = { playCatalogStatus, playSubscriptionSync, playSweep,
   me, getLinks, putLinks, checkLinkHandler,
   getMaintenance, putMaintenance, maintenanceHistory, getUpdates, putUpdates, createRelease,
   emailStatus, emailTest, emailLogs,

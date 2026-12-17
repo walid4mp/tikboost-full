@@ -160,7 +160,7 @@ test('VIP policies: convert to points when chosen; upgrade moves to the next pla
   await onlyLucky({ label: 'ترقية', type: 'VIP_UPGRADE', vipDays: 2 });
   const b = await lucky.spin(u.id, { requestId: rid(), features: V2 });
   assert.equal(b.reward.policyApplied, 'UPGRADE_PLAN');
-  assert.equal(fresh(u.id).vipPlanKey, 'vip_pro', 'vip_monthly -> vip_pro');
+  assert.equal(fresh(u.id).vipPlanKey, 'vip_pro_monthly', 'vip_monthly -> vip_pro_monthly (next level, not a longer period)');
 });
 
 test('test 9: a VIP discount win is a coupon shown with its discounted price; it is used only by a verified Google Play subscription', async () => {
