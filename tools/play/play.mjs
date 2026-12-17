@@ -250,6 +250,17 @@ async function getOrNull(path) {
   try { return await call('GET', path); } catch (e) { if (e instanceof PlayError && e.status === 404) return null; throw e; }
 }
 
+/** PATCH ...?allowMissing=true creates the product; some API front ends only route the batch form, used as fallback. */
+async function createOneTime(path, body, version) {
+  try {
+    return await call('PATCH', `${path}${q({ allowMissing: 'true', 'regionsVersion.version': version, updateMask: 'listings,purchaseOptions' })}`, { body });
+  } catch (e) {
+    if (!(e instanceof PlayError) || e.status !== 404 || !(e.body && e.body.raw)) throw e;
+    const r = await call('POST', `${app}/oneTimeProducts:batchUpdate`, { body: { requests: [{ oneTimeProduct: body, updateMask: 'listings,purchaseOptions', regionsVersion: { version }, allowMissing: true }] } });
+    return (r.oneTimeProducts || [])[0] || body;
+  }
+}
+
 async function applyOneTime(p, kind, dry) {
   const id = p.productId;
   const path = `${app}/oneTimeProducts/${encodeURIComponent(id)}`;
@@ -275,7 +286,7 @@ async function applyOneTime(p, kind, dry) {
         ...(conv.other ? { newRegionsConfig: { usdPrice: conv.other.usdPrice, eurPrice: conv.other.eurPrice, availability: 'AVAILABLE' } } : {}),
       }],
     };
-    product = await call('PATCH', `${path}${q({ allowMissing: 'true', 'regionsVersion.version': conv.version, updateMask: 'listings,purchaseOptions' })}`, { body });
+    product = await createOneTime(path, body, conv.version);
     res.created = true;
     res.regions = conv.regions.length;
   }
