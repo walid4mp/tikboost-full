@@ -102,6 +102,9 @@ test('production is refused', () => withServer({}, async (root) => {
   const up = await run(root, ['upload', '--aab', aab, '--track', 'production']);
   assert.notEqual(up.code, 0);
   assert.match(up.stderr, /never publishes to production/);
+  const open = await run(root, ['upload', '--aab', aab, '--track', 'beta']);
+  assert.notEqual(open.code, 0);
+  assert.match(open.stderr, /never publishes to open testing/);
 }));
 
 test('when Google refuses automatic review the release is committed without sending it for review', () => withServer({ manualReview: true }, async (root, state) => {

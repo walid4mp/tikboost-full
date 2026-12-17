@@ -143,6 +143,8 @@ async function upload({ aab, track, name, notesFile, status = 'completed' }) {
   if (!aab || !fs.existsSync(aab)) throw new Error(`AAB not found: ${aab}`);
   if (!track) throw new Error('--track is required');
   if (['production'].includes(String(track).toLowerCase())) throw new Error('This tool never publishes to production.');
+  // "beta" is Google Play's Open testing track: TIKBOZ ships to closed testing only
+  if (['beta'].includes(String(track).toLowerCase())) throw new Error('This tool never publishes to open testing (beta).');
   const notes = notesFile && fs.existsSync(notesFile) ? fs.readFileSync(notesFile, 'utf8').trim().slice(0, 500) : '';
 
   const edit = await newEdit();
