@@ -53,11 +53,11 @@ class WheelResultView {
       final how = applied == 'UPGRADE_PLAN'
           ? 'تمت ترقية باقتك.'
           : (applied == 'ADD_TO_END' || applied == 'EXTEND_CURRENT')
-              ? 'أُضيفت الأيام إلى اشتراكك الحالي.'
-              : 'تم تفعيل اشتراك VIP ومزاياه الآن.';
+              ? 'أُضيفت الأيام إلى عضويتك الحالية.'
+              : 'تم تفعيل عضوية VIP ومزاياه الآن.';
       final days = _n(reward['vipDays']);
       return WheelResultView(
-        emoji: '👑', title: 'مبروك! VIP مفعّل', headline: type == 'VIP_UPGRADE' ? 'ترقية VIP • $days يوم' : 'اشتراك VIP • $days يوم',
+        emoji: '👑', title: 'مبروك! VIP مفعّل', headline: type == 'VIP_UPGRADE' ? 'ترقية VIP • $days يوم' : 'عضوية VIP • $days يوم',
         detail: until.isEmpty ? how : '$how ينتهي في $until', won: true, celebrate: true, cta: WheelResultAction.rewards, ctaLabel: 'جوائزي',
       );
     }

@@ -148,13 +148,13 @@ void main() {
     test('VIP days: a real subscription, with its end date', () {
       final v = WheelResultView.from({'prize': luckyPrizes[1], 'reward': {'type': 'VIP_DAYS', 'status': 'DELIVERED', 'vipDays': 7, 'policyApplied': 'NEW', 'vipUntilAfter': '2026-12-14T10:00:00.000Z'}});
       expect(v.title, 'مبروك! VIP مفعّل');
-      expect(v.headline, 'اشتراك VIP • 7 يوم');
+      expect(v.headline, 'عضوية VIP • 7 يوم');
       expect(v.detail, contains('ينتهي في 14/12/2026'));
       expect(v.cta, WheelResultAction.rewards);
     });
     test('VIP added to the end of a current subscription', () {
       final v = WheelResultView.from({'reward': {'type': 'VIP_DAYS', 'status': 'DELIVERED', 'vipDays': 3, 'policyApplied': 'ADD_TO_END'}});
-      expect(v.detail, contains('أُضيفت الأيام إلى اشتراكك الحالي'));
+      expect(v.detail, contains('أُضيفت الأيام إلى عضويتك الحالية'));
     });
     test('VIP converted to points for a current subscriber', () {
       final v = WheelResultView.from({'reward': {'type': 'VIP_DAYS', 'status': 'CONVERTED', 'points': '300', 'vipDays': 30}});
@@ -287,7 +287,7 @@ void main() {
       await t.tap(find.byKey(const Key('luckySpinButton')));
       await settleFrames(t);
       expect(find.text('مبروك! VIP مفعّل'), findsOneWidget);
-      expect(find.text('اشتراك VIP • 7 يوم'), findsOneWidget);
+      expect(find.text('عضوية VIP • 7 يوم'), findsOneWidget);
       final post = server.calls.singleWhere((c) => c.method == 'POST');
       final body = Map<String, dynamic>.from(post.data as Map);
       expect(body.keys.toSet(), {'useExtraSpin', 'requestId'}, reason: 'the app never sends a prize or a result');

@@ -27,7 +27,7 @@ const WHEELS = {
 const NEW_ONLY_TYPES = ['VIP_DAYS', 'VIP_DISCOUNT', 'VIP_UPGRADE', 'CUSTOM'];
 const REWARD_STATUSES = ['DELIVERED', 'ACTIVE', 'RESERVED', 'USED', 'EXPIRED', 'PENDING', 'CONVERTED', 'CANCELLED'];
 const TYPE_AR = {
-  POINTS: 'نقاط مجانية', BONUS_POINTS: 'نقاط إضافية', VIP_DAYS: 'اشتراك VIP', VIP_DISCOUNT: 'خصم على VIP',
+  POINTS: 'نقاط مجانية', BONUS_POINTS: 'نقاط إضافية', VIP_DAYS: 'أيام VIP', VIP_DISCOUNT: 'خصم على VIP',
   VIP_UPGRADE: 'ترقية VIP', CUSTOM: 'هدية مخصصة', NOTHING: 'لا يوجد فوز',
 };
 
@@ -211,7 +211,7 @@ async function deliverVipInTx(tx, { userId, prize, type, settings, now, actor, r
   const policy = E.VIP_POLICIES.includes(prize.existingVipPolicy) ? prize.existingVipPolicy : 'ADD_TO_END';
   const fallback = BigInt(prize.fallbackPoints || 0);
   const note = `Wheel prize: ${prize.label}`;
-  // v1.8: a VIP won on a wheel is a reward: its source says which wheel (never mixed with paid Google Play VIP)
+  // v1.8: a VIP won on a wheel is a reward: its source says which wheel (never mixed with an old pre-v2.0 VIP period)
   const source = wheel === 'REFERRAL' ? 'REFERRAL_WHEEL' : 'LUCKY_WHEEL';
   const add = (kind, planKey) => vip.grantInTx(tx, { userId, days, planKey: planKey || null, kind, method: 'wheel', source, note, now, actor: null }, settings);
   const target = () => {
@@ -241,7 +241,7 @@ async function deliverVipInTx(tx, { userId, prize, type, settings, now, actor, r
     if (policy === 'EXTEND_CURRENT') {
       const cur = await tx.vipSubscription.findFirst({ where: { userId, status: 'ACTIVE' }, orderBy: { expiresAt: 'desc' } });
       const out = await add('WHEEL_EXTENSION', null);
-      // a Google Play period is fixed by Google (a renewal would overwrite it): the won days stay in their own row
+      // an old Google Play period (before v2.0) keeps its own dates: the won days stay in their own row
       if (cur && cur.source !== 'PLAY' && cur.method !== 'google_play') await tx.vipSubscription.update({ where: { id: cur.id }, data: { expiresAt: out.user.vipProUntil } });
       return { status: 'DELIVERED', policyApplied: 'EXTEND_CURRENT', subscription: out.subscription, user: out.user, points: 0n };
     }

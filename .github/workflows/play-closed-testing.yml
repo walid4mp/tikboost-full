@@ -193,7 +193,7 @@ jobs:
         run: |
           node tools/play/play.mjs verify --track "$PLAY_TRACK" --version-code "${{ steps.vc.outputs.code }}" | tee "$RUNNER_TEMP/verify.json"
 
-      - name: In-app products present in Play Console (information)
+      - name: "No in-app products in Play Console (information, TIKBOZ is free)"
         continue-on-error: true
         run: node tools/play/play.mjs products | tee "$RUNNER_TEMP/products.json"
 

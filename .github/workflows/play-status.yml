@@ -1,7 +1,7 @@
 name: Google Play - status (read-only)
 
 # Reads the Play Console state of com.whsto.tikboz with the Android Publisher API: the releases on every track
-# and the one-time products / subscriptions. Changes nothing (every edit it opens is deleted).
+# and checks that no one-time product or subscription exists (TIKBOZ is free). Changes nothing (every edit it opens is deleted).
 
 on:
   workflow_dispatch:
@@ -32,23 +32,15 @@ jobs:
         run: node --test tools/play/play.test.mjs
       - name: Tracks
         run: node tools/play/play.mjs tracks | tee "$RUNNER_TEMP/tracks.json"
-      - name: One-time products and subscriptions
+      - name: "No in-app products or subscriptions (TIKBOZ is free, exit 6 if any exist)"
         run: node tools/play/play.mjs products | tee "$RUNNER_TEMP/products.json"
       - name: Store listing and app details (read-only)
         if: always()
         continue-on-error: true
         run: node tools/play/play.mjs listing | tee "$RUNNER_TEMP/listing.json"
-      - name: Service-account permissions (read-only)
-        if: always()
-        continue-on-error: true
-        run: node tools/play/play.mjs perms | tee "$RUNNER_TEMP/perms.json"
-      - name: Products match tools/play/catalog.json (read-only)
-        if: always()
-        continue-on-error: true
-        run: node tools/play/play.mjs catalog-verify --file tools/play/catalog.json | tee "$RUNNER_TEMP/verify.json"
       - name: Summary
         if: always()
         run: |
-          { echo "## Google Play status"; for f in tracks products listing perms verify; do
+          { echo "## Google Play status"; for f in tracks products listing; do
               [ -f "$RUNNER_TEMP/$f.json" ] && { echo "### $f"; echo '```json'; cat "$RUNNER_TEMP/$f.json"; echo '```'; }
             done; } >> "$GITHUB_STEP_SUMMARY"

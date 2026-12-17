@@ -375,7 +375,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     const items = <_ChipData>[
       _ChipData(Icons.group_add_rounded, 'متابعون', 'حقيقيون', _blue),
       _ChipData(Icons.card_giftcard_rounded, 'مكافآت', 'يومية', _magenta),
-      _ChipData(Icons.verified_user_rounded, 'دفع آمن', 'Google Play', _cyan),
+      _ChipData(Icons.verified_user_rounded, 'مجاني', 'بالكامل', _cyan),
       _ChipData(Icons.bolt_rounded, 'مهام', 'سهلة وبسيطة', Color(0xFFFFB020)),
     ];
     return Row(

@@ -47,7 +47,6 @@ tikboost-full/
 - `/api/user/*`
 - `/api/campaigns/*`
 - `/api/tasks/*`
-- `/api/packages/*`
 - `/api/referrals`
 - `/api/notifications/*`
 - `/api/contact`
@@ -60,7 +59,7 @@ tikboost-full/
 - Login for admin roles
 - Users management
 - Campaigns moderation
-- Purchases / reports / notifications / logs
+- Reports / notifications / logs (TIKBOZ is free since v2.0: no purchases or payments)
 - Reward settings and wheel prize management through admin API
 
 ---
@@ -126,8 +125,7 @@ The schema includes:
 - User
 - Campaign
 - Task
-- PointPackage
-- Purchase
+- PointPackage, Purchase (historical only since v2.0: kept for old records, never written)
 - PointLog
 - Notification
 - Report

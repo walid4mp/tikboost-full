@@ -1294,17 +1294,14 @@ async function loadHealth() {
     set('hEnv', `البيئة: ${h.server.environment}`);
 
     const svc = [
-      ['firebase', 'Firebase (الإشعارات)'], ['email', 'البريد الإلكتروني'], ['googlePlay', 'Google Play Billing'],
-      ['googlePlay', 'Google Play Billing'], ['googleLogin', 'تسجيل Google'],
+      ['firebase', 'Firebase (الإشعارات)'], ['email', 'البريد الإلكتروني'], ['googleLogin', 'تسجيل Google'],
     ];
     document.getElementById('healthServices').innerHTML = svc.map(([k, label]) =>
       `<div class="card svc"><span class="dot ${h.services[k] ? 'on' : 'off'}"></span><div><b>${label}</b><small>${h.services[k] ? 'مفعّل' : 'غير مضبوط'}</small></div></div>`).join('');
 
     const q = h.queues || {};
     const qrows = [
-      ['💳 مشتريات بانتظار المراجعة', q.pendingPurchases, 'purchases'],
       ['🚩 بلاغات مفتوحة', q.openReports, 'reports'],
-      ['👑 طلبات VIP معلّقة', q.pendingVip, 'vip'],
       ['🔐 طلبات استعادة كلمة مرور', q.pendingResets, 'passwordResets'],
     ];
     document.getElementById('healthQueues').innerHTML = qrows.map(([label, n, page]) =>

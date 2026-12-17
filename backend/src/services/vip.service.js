@@ -193,7 +193,7 @@ async function suspend({ userId, reason, actor }) {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
     const user = await tx.user.findUnique({ where: { id: userId } });
     if (!user) throw new AppError('المستخدم غير موجود', 404, 'USER_NOT_FOUND');
-    if (!isActive(user, now)) throw new AppError('لا يوجد اشتراك VIP نشط لإيقافه', 400, 'VIP_NOT_ACTIVE');
+    if (!isActive(user, now)) throw new AppError('لا توجد عضوية VIP نشطة لإيقافه', 400, 'VIP_NOT_ACTIVE');
     const remainingMs = BigInt(new Date(user.vipProUntil).getTime() - now.getTime());
     let sub = await tx.vipSubscription.findFirst({ where: { userId, status: 'ACTIVE' }, orderBy: { expiresAt: 'desc' } });
     if (!sub) {
@@ -213,7 +213,7 @@ async function resume({ userId, actor }) {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
     const sub = await tx.vipSubscription.findFirst({ where: { userId, status: 'SUSPENDED', remainingMs: { not: null } }, orderBy: { suspendedAt: 'desc' } });
-    if (!sub) throw new AppError('لا يوجد اشتراك موقوف لاستئنافه', 400, 'VIP_NOT_SUSPENDED');
+    if (!sub) throw new AppError('لا توجد عضوية موقوفة لاستئنافه', 400, 'VIP_NOT_SUSPENDED');
     const expiresAt = new Date(now.getTime() + Number(sub.remainingMs));
     const updatedSub = await tx.vipSubscription.update({ where: { id: sub.id }, data: { status: 'ACTIVE', expiresAt, remainingMs: null } });
     await tx.vipSubscription.updateMany({ where: { userId, status: 'SUSPENDED' }, data: { status: 'CANCELLED', cancelledAt: now } });
@@ -230,7 +230,7 @@ async function cancel({ userId, reason, actor }) {
     const user = await tx.user.findUnique({ where: { id: userId } });
     if (!user) throw new AppError('المستخدم غير موجود', 404, 'USER_NOT_FOUND');
     const touched = await tx.vipSubscription.updateMany({ where: { userId, status: { in: ['ACTIVE', 'SUSPENDED'] } }, data: { status: 'CANCELLED', cancelledAt: now } });
-    if (!isActive(user, now) && touched.count === 0) throw new AppError('لا يوجد اشتراك VIP لإلغائه', 400, 'VIP_NOT_ACTIVE');
+    if (!isActive(user, now) && touched.count === 0) throw new AppError('لا توجد عضوية VIP لإلغائها', 400, 'VIP_NOT_ACTIVE');
     const updated = await tx.user.update({ where: { id: userId }, data: { vipProUntil: isActive(user, now) ? now : user.vipProUntil, vipPlanKey: null } });
     await logAdmin(tx, actor, 'VIP_CANCEL', userId, { cancelledRows: touched.count, reason: reason || null });
     return { user: updated };

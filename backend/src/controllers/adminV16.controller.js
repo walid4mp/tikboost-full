@@ -304,13 +304,13 @@ const vipAction = asyncHandler(async (req, res) => {
     await notify(userId, '👑 VIP', `تم تفعيل VIP حتى ${new Date(out.user.vipProUntil).toISOString().slice(0, 10)}.`, 'success').catch(() => {});
   } else if (action === 'SUSPEND') {
     out = await vip.suspend({ userId, reason: b.reason, actor: req.user });
-    await notify(userId, 'VIP', 'تم إيقاف اشتراك VIP مؤقتاً. تواصل مع الدعم للمزيد.', 'warning').catch(() => {});
+    await notify(userId, 'VIP', 'تم إيقاف عضوية VIP مؤقتاً. تواصل مع الدعم للمزيد.', 'warning').catch(() => {});
   } else if (action === 'RESUME') {
     out = await vip.resume({ userId, actor: req.user });
-    await notify(userId, '👑 VIP', 'تم استئناف اشتراك VIP الخاص بك.', 'success').catch(() => {});
+    await notify(userId, '👑 VIP', 'تم استئناف عضوية VIP الخاص بك.', 'success').catch(() => {});
   } else if (action === 'CANCEL') {
     out = await vip.cancel({ userId, reason: b.reason, actor: req.user });
-    await notify(userId, 'VIP', 'تم إلغاء اشتراك VIP.', 'warning').catch(() => {});
+    await notify(userId, 'VIP', 'تم إلغاء عضوية VIP.', 'warning').catch(() => {});
   } else {
     throw new AppError('إجراء VIP غير معروف', 400, 'VIP_BAD_ACTION');
   }

@@ -113,143 +113,39 @@ test('when Google refuses automatic review the release is committed without send
   assert.equal(v.out.found, true);
 }));
 
-/* ---------------- catalog-apply against a fake monetization API ---------------- */
-function fakeMonetization() {
-  const st = { otp: {}, subs: {}, offers: {}, calls: [] };
-  const server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => { body += c; });
-    req.on('end', () => {
-      const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
-      const u = new URL(req.url, 'http://x');
-      if (u.pathname === '/token') return send(200, { access_token: 'tok', expires_in: 3600 });
-      const p = decodeURIComponent(u.pathname.replace(/^.*\/applications\/[^/]+/, ''));
-      st.calls.push(`${req.method} ${p}`);
-      const b = body ? JSON.parse(body) : {};
-      if (p === '/pricing:convertRegionPrices') {
-        return send(200, { convertedRegionPrices: { US: { regionCode: 'US', price: b.price }, DZ: { regionCode: 'DZ', price: { currencyCode: 'DZD', units: '130' } } }, convertedOtherRegionsPrice: { usdPrice: b.price, eurPrice: { currencyCode: 'EUR', units: '1' } }, regionVersion: { version: '2025/03' } });
-      }
-      if (p === '/oneTimeProducts' && req.method === 'GET') return send(200, { oneTimeProducts: Object.values(st.otp) });
-      if (p === '/subscriptions' && req.method === 'GET') return send(200, { subscriptions: Object.values(st.subs) });
-      let m = p.match(/^\/oneTimeProducts\/([^/]+)(\/purchaseOptions:batchUpdateStates)?$/);
-      if (m) {
-        const id = m[1];
-        if (m[2]) { for (const r of b.requests) st.otp[id].purchaseOptions.find((o) => o.purchaseOptionId === r.activatePurchaseOptionRequest.purchaseOptionId).state = 'ACTIVE'; return send(200, {}); }
-        if (req.method === 'GET') return st.otp[id] ? send(200, st.otp[id]) : send(404, { error: { message: 'not found' } });
-        assert.equal(u.searchParams.get('allowMissing'), 'true');
-        assert.equal(u.searchParams.get('regionsVersion.version'), '2025/03');
-        assert.equal(b.purchaseOptions[0].buyOption.legacyCompatible, true);
-        st.otp[id] = { ...b, purchaseOptions: b.purchaseOptions.map((o) => ({ ...o, state: 'DRAFT' })) };
-        return send(200, st.otp[id]);
-      }
-      if (p === '/subscriptions' && req.method === 'POST') {
-        const id = u.searchParams.get('productId');
-        assert.equal(b.basePlans[0].autoRenewingBasePlanType.legacyCompatible, true);
-        st.subs[id] = { ...b, basePlans: b.basePlans.map((x) => ({ ...x, state: 'DRAFT' })) };
-        return send(200, st.subs[id]);
-      }
-      m = p.match(/^\/subscriptions\/([^/]+)(?:\/basePlans\/([^/:]+)(?::activate|\/offers(?:\/([^/:]+))?(:activate)?)?)?$/);
-      if (m) {
-        const [, id, bp, offerId, act] = m;
-        if (!bp) return st.subs[id] ? send(200, st.subs[id]) : send(404, { error: { message: 'not found' } });
-        if (p.endsWith(`${bp}:activate`)) { st.subs[id].basePlans.find((x) => x.basePlanId === bp).state = 'ACTIVE'; return send(200, {}); }
-        const key = `${id}/${bp}/${offerId || u.searchParams.get('offerId')}`;
-        if (act) { st.offers[key].state = 'ACTIVE'; return send(200, {}); }
-        if (req.method === 'GET') return st.offers[key] ? send(200, st.offers[key]) : send(404, { error: { message: 'not found' } });
-        st.offers[key] = { ...b, state: 'DRAFT' };
-        return send(200, st.offers[key]);
-      }
-      return send(400, { error: { message: `unexpected ${req.method} ${p}` } });
-    });
-  });
-  return { server, st };
-}
-
-test('catalog-apply creates and activates every product once, and is idempotent', async () => {
-  const { server, st } = fakeMonetization();
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const root = `http://127.0.0.1:${server.address().port}`;
-  const file = path.join(path.dirname(script), 'catalog.json');
-  const cat = JSON.parse(fs.readFileSync(file, 'utf8'));
-  try {
-    const dry = await run(root, ['catalog-apply', '--file', file, '--dry-run', '1']);
-    assert.equal(dry.code, 0, dry.stderr);
-    assert.equal(Object.keys(st.otp).length, 0);
-    const r = await run(root, ['catalog-apply', '--file', file]);
-    assert.equal(r.code, 0, r.stderr);
-    assert.equal(r.out.errors.length, 0);
-    assert.equal(Object.keys(st.otp).length, cat.points.length + cat.offers.length);
-    assert.equal(Object.keys(st.subs).length, cat.vip.length);
-    for (const p of Object.values(st.otp)) assert.ok(p.purchaseOptions.every((o) => o.state === 'ACTIVE'));
-    for (const s of Object.values(st.subs)) assert.ok(s.basePlans.every((o) => o.state === 'ACTIVE'));
-    assert.equal(st.otp.points_100k.purchaseOptions[0].regionalPricingAndAvailabilityConfigs.find((x) => x.regionCode === 'US').price.nanos, 990000000);
-    assert.deepEqual(Object.keys(st.offers).sort(), ['vip_monthly/monthly/trial-3d', 'vip_pro_monthly/monthly/intro-50']);
-    assert.ok(Object.values(st.offers).every((o) => o.state === 'ACTIVE'));
-    assert.deepEqual(st.offers['vip_monthly/monthly/trial-3d'].phases[0].otherRegionsConfig, { free: {} });
-    const writes = st.calls.filter((c) => !c.startsWith('GET')).length;
-    const again = await run(root, ['catalog-apply', '--file', file]);
-    assert.equal(again.code, 0, again.stderr);
-    assert.ok(again.out.results.every((x) => x.existed && !x.created));
-    assert.equal(st.calls.filter((c) => !c.startsWith('GET')).length, writes, 'a second run writes nothing');
-  } finally { server.close(); }
-});
-
-test('catalog-verify: missing before, matching after apply, and it catches a wrong price or a foreign product', async () => {
-  const { server, st } = fakeMonetization();
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const root = `http://127.0.0.1:${server.address().port}`;
-  const file = path.join(path.dirname(script), 'catalog.json');
-  const cat = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const total = cat.points.length + cat.offers.length + cat.vip.length;
-  try {
-    const before = await run(root, ['catalog-verify', '--file', file]);
-    assert.equal(before.code, 3);
-    assert.equal(before.out.products.length, total);
-    assert.ok(before.out.products.every((x) => x.problems[0] === 'MISSING in Play Console'));
-    const writesBefore = st.calls.filter((c) => !c.startsWith('GET')).length;
-    assert.equal(writesBefore, 0, 'verify never writes');
-    assert.equal((await run(root, ['catalog-apply', '--file', file])).code, 0);
-    const after = await run(root, ['catalog-verify', '--file', file]);
-    assert.equal(after.code, 0, JSON.stringify(after.out.products.filter((x) => !x.ok)));
-    assert.equal(after.out.checked, total);
-    assert.deepEqual(after.out.notInCatalog, []);
-    // the owner changed a price by hand, a subscription period and a stray product appear
-    st.otp.points_100k.purchaseOptions[0].regionalPricingAndAvailabilityConfigs.find((x) => x.regionCode === 'US').price = { currencyCode: 'USD', units: '1', nanos: 490000000 };
-    st.subs.vip_weekly.basePlans[0].autoRenewingBasePlanType.billingPeriodDuration = 'P1M';
-    st.otp.stray = { productId: 'stray', purchaseOptions: [] };
-    const bad = await run(root, ['catalog-verify', '--file', file]);
-    assert.equal(bad.code, 3);
-    const byId = Object.fromEntries(bad.out.products.map((x) => [x.productId, x]));
-    assert.match(byId.points_100k.problems.join(), /US price 1.49 != catalog 0.99/);
-    assert.match(byId.vip_weekly.problems.join(), /billing period P1M != catalog P1W/);
-    assert.deepEqual(bad.out.notInCatalog, ['stray']);
-  } finally { server.close(); }
-});
-
-test('perms: allowed and denied calls of the service account are told apart', async () => {
-  const server = http.createServer((req, res) => {
+/* ---------------- products: TIKBOZ sells nothing, the check fails if Play Console holds any product ---------------- */
+function fakeProducts(otp, subs) {
+  return http.createServer((req, res) => {
     const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
     const u = new URL(req.url, 'http://x');
     if (u.pathname === '/token') return send(200, { access_token: 'tok', expires_in: 3600 });
+    if (req.method !== 'GET') return send(400, { error: { message: 'products is read-only' } });
     const p = u.pathname.replace(/^.*\/applications\/[^/]+/, '');
-    if (p === '/edits' && req.method === 'POST') return send(200, { id: '1' });
-    if (p.startsWith('/edits/1')) return send(200, { tracks: [] });
-    if (p === '/oneTimeProducts') return send(200, {});
-    if (p.startsWith('/purchases/products/') || p.startsWith('/purchases/subscriptionsv2/')) return send(400, { error: { message: 'Invalid Value' } });
-    if (p === '/purchases/voidedpurchases') return send(403, { error: { message: 'The current user has insufficient permissions to perform the requested operation.' } });
+    if (p === '/oneTimeProducts') return send(200, { oneTimeProducts: otp });
+    if (p === '/subscriptions') return send(200, { subscriptions: subs });
     return send(404, { error: { message: `unexpected ${p}` } });
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  try {
-    const r = await run(`http://127.0.0.1:${server.address().port}`, ['perms']);
-    assert.equal(r.code, 4);
-    const by = Object.fromEntries(r.out.checks.map((c) => [c.name, c.result]));
-    assert.equal(by['read tracks (upload to testing)'], 'ALLOWED');
-    assert.equal(by['verify a one-time purchase'], 'ALLOWED');
-    assert.equal(by['verify a subscription'], 'ALLOWED');
-    assert.equal(by['read refunds (voided purchases)'], 'DENIED');
-  } finally { server.close(); }
+}
+
+test('products: passes with no products, exit 6 when any product or subscription exists', async () => {
+  for (const [otp, subs, code] of [[[], [], 0], [[{ productId: 'points_100k', purchaseOptions: [] }], [], 6], [[], [{ productId: 'vip_monthly', basePlans: [] }], 6]]) {
+    const server = fakeProducts(otp, subs);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const r = await run(`http://127.0.0.1:${server.address().port}`, ['products']);
+      assert.equal(r.code, code, r.stderr);
+      assert.equal(r.out.none, code === 0);
+    } finally { server.close(); }
+  }
 });
+
+test('the removed purchase commands are gone', () => withServer({}, async (root) => {
+  for (const cmd of ['catalog-apply', 'catalog-verify', 'probe', 'perms']) {
+    const r = await run(root, [cmd]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, /usage:/);
+  }
+}));
 
 const listingFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'listing.json');
 
