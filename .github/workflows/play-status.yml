@@ -34,6 +34,10 @@ jobs:
         run: node tools/play/play.mjs tracks | tee "$RUNNER_TEMP/tracks.json"
       - name: One-time products and subscriptions
         run: node tools/play/play.mjs products | tee "$RUNNER_TEMP/products.json"
+      - name: Store listing and app details (read-only)
+        if: always()
+        continue-on-error: true
+        run: node tools/play/play.mjs listing | tee "$RUNNER_TEMP/listing.json"
       - name: Service-account permissions (read-only)
         if: always()
         continue-on-error: true
@@ -45,6 +49,6 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          { echo "## Google Play status"; for f in tracks products perms verify; do
+          { echo "## Google Play status"; for f in tracks products listing perms verify; do
               [ -f "$RUNNER_TEMP/$f.json" ] && { echo "### $f"; echo '```json'; cat "$RUNNER_TEMP/$f.json"; echo '```'; }
             done; } >> "$GITHUB_STEP_SUMMARY"
