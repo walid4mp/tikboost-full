@@ -19,7 +19,6 @@ on:
     branches: ["claude/funny-maxwell-coew78"]
     paths:
       - ".github/workflows/play-closed-testing.yml"
-      - "tools/play/**"
       - "flutter-app/**"
       - "backend/**"
 

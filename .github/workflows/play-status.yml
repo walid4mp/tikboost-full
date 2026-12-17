@@ -1,0 +1,42 @@
+name: Google Play - status (read-only)
+
+# Reads the Play Console state of com.whsto.tikboz with the Android Publisher API: the releases on every track
+# and the one-time products / subscriptions. Changes nothing (every edit it opens is deleted).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/funny-maxwell-coew78"]
+    paths:
+      - "tools/play/**"
+      - ".github/workflows/play-status.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_PACKAGE_NAME: com.whsto.tikboz
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Play API client (offline test)
+        run: node --test tools/play/play.test.mjs
+      - name: Tracks
+        run: node tools/play/play.mjs tracks | tee "$RUNNER_TEMP/tracks.json"
+      - name: One-time products and subscriptions
+        run: node tools/play/play.mjs products | tee "$RUNNER_TEMP/products.json"
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## Google Play status"; for f in tracks products; do
+              [ -f "$RUNNER_TEMP/$f.json" ] && { echo "### $f"; echo '```json'; cat "$RUNNER_TEMP/$f.json"; echo '```'; }
+            done; } >> "$GITHUB_STEP_SUMMARY"

@@ -15,6 +15,7 @@
  *   verify --track T --version-code V
  *                                    reads the track back (new read-only edit, deleted afterwards) and fails
  *                                    unless a release on T contains V
+ *   tracks                           lists every track with its releases (read-only)
  *   products                         lists the one-time products and subscriptions present in Play Console
  */
 import crypto from 'node:crypto';
@@ -208,7 +209,7 @@ async function products() {
   const out = { packageName: PACKAGE, oneTimeProducts: [], subscriptions: [], errors: [] };
   try {
     // monetization.onetimeproducts (the legacy inappproducts API answers "Please migrate to the new publishing API")
-    const r = await call('GET', `${app}/onetimeproducts?pageSize=1000`);
+    const r = await call('GET', `${app}/oneTimeProducts?pageSize=1000`);
     out.oneTimeProducts = (r.oneTimeProducts || []).map((p) => ({
       productId: p.productId,
       purchaseOptions: (p.purchaseOptions || []).map((o) => ({ purchaseOptionId: o.purchaseOptionId, state: o.state })),
@@ -232,7 +233,10 @@ async function main() {
   else if (cmd === 'upload') result = await upload({ aab: a.aab, track: a.track, name: a.name, notesFile: a['notes-file'], status: a.status || 'completed' });
   else if (cmd === 'verify') result = await verify({ track: a.track, versionCode: a['version-code'] });
   else if (cmd === 'products') result = await products();
-  else throw new Error('usage: play.mjs next-version-code|upload|verify|products [options]');
+  else if (cmd === 'tracks') {
+    result = { packageName: PACKAGE, tracks: (await listTracks()).map((t) => ({ track: t.track, releases: (t.releases || []).map((r) => ({ name: r.name, status: r.status, versionCodes: r.versionCodes, userFraction: r.userFraction })) })) };
+  }
+  else throw new Error('usage: play.mjs next-version-code|upload|verify|tracks|products [options]');
   console.log(JSON.stringify(result, null, 2));
 }
 
