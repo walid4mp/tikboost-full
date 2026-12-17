@@ -12,6 +12,11 @@ on:
         description: "Save the listing in Play Console (false = dry run, nothing changes)"
         type: boolean
         default: false
+  # Until this workflow is on main (where "Run workflow" works), a push of .github/play-listing.request on this
+  # branch runs it: the file holds "dry-run" (default) or "commit".
+  push:
+    branches: ["claude/funny-maxwell-coew78"]
+    paths: [".github/play-listing.request"]
 
 permissions:
   contents: read
@@ -39,6 +44,7 @@ jobs:
         run: |
           extra=""
           if [ "${{ inputs.commit }}" = "true" ]; then extra="--commit"; fi
+          if [ "${{ github.event_name }}" = "push" ] && [ "$(tr -d '[:space:]' < .github/play-listing.request)" = "commit" ]; then extra="--commit"; fi
           node tools/play/play.mjs listing-apply --file tools/play/listing.json $extra
       - name: Listing after
         run: node tools/play/play.mjs listing
