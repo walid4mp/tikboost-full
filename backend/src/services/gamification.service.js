@@ -557,7 +557,20 @@ async function openDailyChest(userId, client = prisma) {
   };
 }
 
+/**
+ * Runs a reward claim of one user under a per-user transaction lock. The claim functions read the user's state,
+ * check "already claimed" and then save it: without the lock two parallel requests (double tap, two devices,
+ * replayed request) both pass the check and both pay. The second request now waits and then sees the claim.
+ */
+async function serialisedClaim(userId, fn) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gamification-claim:${userId}`}))`;
+    return fn(tx);
+  }, { timeout: 20000, maxWait: 10000 });
+}
+
 module.exports = {
+  serialisedClaim,
   applyLevelMultiplier,
   computeXpSnapshot,
   computeLevelInfo,
