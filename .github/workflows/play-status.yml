@@ -6,7 +6,7 @@ name: Google Play - status (read-only)
 on:
   workflow_dispatch:
   push:
-    branches: ["claude/funny-maxwell-coew78"]
+    branches: ["main"]
     paths:
       - "tools/play/**"
       - ".github/workflows/play-status.yml"

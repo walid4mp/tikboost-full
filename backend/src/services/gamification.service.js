@@ -558,30 +558,35 @@ async function openDailyChest(userId, client = prisma) {
 }
 
 /**
- * One claim at a time for the same reward of the same user. The claim functions read the user's state, check
- * "already claimed" and then save it: without this, two parallel requests (double tap, two devices, replayed
- * request) both pass the check and both pay. A short-lived marker row (unique key) is the mutex: no transaction
- * is held while waiting, so the connection pool is never starved. A parallel request gets 409 at once; after
- * the claim the saved state answers "already claimed". A marker left by a crash expires after 2 minutes.
+ * One state change at a time per user. Every reward claim (daily login, daily/weekly task, achievement, level,
+ * chest, manual task) reads the user's gamification state (one JSON row), checks "already claimed" and saves the
+ * whole row. Without this, parallel requests both pass the check and both pay (same reward), or overwrite each
+ * other's claim flag (two different rewards: one flag is lost and that reward can be claimed again).
+ * A short-lived marker row (unique key) is the mutex. A waiting request polls for up to CLAIM_WAIT_MS without
+ * holding a database connection, then runs and sees the saved state ("already claimed"). A marker left by a
+ * crash expires after CLAIM_LOCK_TTL_MS.
  */
 const CLAIM_LOCK_TTL_MS = 2 * 60 * 1000;
+const CLAIM_WAIT_MS = 8000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function serialisedClaim(userId, lockName, fn) {
-  const key = `claim-lock:${userId}:${lockName}`.slice(0, 190);
-  const take = () => prisma.appSetting.create({ data: { key, valueJson: { at: Date.now() } } });
-  try {
-    await take();
-  } catch (error) {
-    if (error.code !== 'P2002') throw error;
-    const stale = await prisma.appSetting.deleteMany({ where: { key, updatedAt: { lt: new Date(Date.now() - CLAIM_LOCK_TTL_MS) } } });
-    if (!stale.count) throw new AppError('Reward claim already in progress', 409, 'CLAIM_IN_PROGRESS');
-    try { await take(); } catch (e) {
-      if (e.code === 'P2002') throw new AppError('Reward claim already in progress', 409, 'CLAIM_IN_PROGRESS');
-      throw e;
+async function serialisedClaim(userId, fn, { waitMs = CLAIM_WAIT_MS } = {}) {
+  const key = `claim-lock:${userId}`;
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      await prisma.appSetting.create({ data: { key, valueJson: { at: Date.now() } } });
+      break;
+    } catch (error) {
+      if (error.code !== 'P2002') throw error;
+      const stale = await prisma.appSetting.deleteMany({ where: { key, updatedAt: { lt: new Date(Date.now() - CLAIM_LOCK_TTL_MS) } } });
+      if (stale.count) continue;
+      if (Date.now() >= deadline) throw new AppError('Reward claim already in progress', 409, 'CLAIM_IN_PROGRESS');
+      await sleep(60 + Math.floor(Math.random() * 60));
     }
   }
   try {
-    return await fn(prisma);
+    return await fn();
   } finally {
     await prisma.appSetting.deleteMany({ where: { key } }).catch(() => {});
   }

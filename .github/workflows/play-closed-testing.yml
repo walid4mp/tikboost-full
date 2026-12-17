@@ -14,13 +14,9 @@ on:
         description: "Closed testing track (alpha = the default Closed testing track)"
         default: alpha
         required: true
+  # Only on purpose: a v* tag or "Run workflow". A merge to main never uploads to Google Play.
   push:
     tags: ["v*"]
-    branches: ["claude/funny-maxwell-coew78"]
-    paths:
-      - ".github/workflows/play-closed-testing.yml"
-      - "flutter-app/**"
-      - "backend/**"
 
 permissions:
   contents: read

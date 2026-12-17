@@ -65,7 +65,34 @@ test('parallel daily-login claims pay once (gamification claims are serialised p
   const claims = await Promise.all(Array.from({ length: 6 }, () => api('/api/rewards/login/claim', { method: 'POST', headers: auth, body: '{}' })));
   const ok = claims.filter((c) => c.response.status === 200);
   assert.equal(ok.length, 1, JSON.stringify(claims.map((c) => [c.response.status, c.body && c.body.code])));
-  for (const c of claims) if (c.response.status !== 200) assert.ok(['LOGIN_ALREADY_CLAIMED', 'CLAIM_IN_PROGRESS'].includes(c.body.code), c.body.code);
+  for (const c of claims) if (c.response.status !== 200) assert.equal(c.body.code, 'LOGIN_ALREADY_CLAIMED');
   const after = await prisma.user.findUnique({ where: { email } });
   assert.equal(after.points - before.points, BigInt(ok[0].body.rewardPoints));
+});
+
+test('different claims in parallel do not erase each other (login + chest), and neither can be claimed again', async () => {
+  const email = `mix-race-${Date.now()}-${crypto.randomBytes(3).toString('hex')}@example.com`;
+  const signed = await signupVerified(api, { name: 'Mix race', email, password: 'TestPassword123!', deviceId: `dev-${crypto.randomUUID()}` });
+  assert.equal(signed.response.status, 200, JSON.stringify(signed.body));
+  const auth = { authorization: `Bearer ${signed.body.accessToken}` };
+  const before = await prisma.user.findUnique({ where: { email } });
+
+  const rounds = await Promise.all([
+    api('/api/rewards/login/claim', { method: 'POST', headers: auth, body: '{}' }),
+    api('/api/rewards/chest/open', { method: 'POST', headers: auth, body: '{}' }),
+    api('/api/rewards/login/claim', { method: 'POST', headers: auth, body: '{}' }),
+    api('/api/rewards/chest/open', { method: 'POST', headers: auth, body: '{}' }),
+  ]);
+  const codes = rounds.map((r) => r.response.status);
+  assert.deepEqual(codes.filter((c) => c === 200).length, 2, JSON.stringify(rounds.map((r) => [r.response.status, r.body && r.body.code])));
+
+  const again = await Promise.all([
+    api('/api/rewards/login/claim', { method: 'POST', headers: auth, body: '{}' }),
+    api('/api/rewards/chest/open', { method: 'POST', headers: auth, body: '{}' }),
+  ]);
+  assert.deepEqual(again.map((r) => r.body.code), ['LOGIN_ALREADY_CLAIMED', 'CHEST_ALREADY_OPENED']);
+
+  const paid = rounds.filter((r) => r.response.status === 200).reduce((sum, r) => sum + BigInt(r.body.rewardPoints || 0), 0n);
+  const after = await prisma.user.findUnique({ where: { email } });
+  assert.equal(after.points - before.points, paid);
 });
