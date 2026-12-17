@@ -360,6 +360,22 @@ async function applyOffer(p, sub, res) {
   return out;
 }
 
+/** Diagnoses why products cannot be created: tries a temporary US-only product (deleted right after). */
+async function probe() {
+  const out = { steps: [] };
+  const step = async (name, fn) => { try { out.steps.push({ name, ok: true, result: await fn() }); } catch (e) { out.steps.push({ name, ok: false, error: errText(e) }); } };
+  await step('list oneTimeProducts', async () => ((await call('GET', `${app}/oneTimeProducts?pageSize=10`)).oneTimeProducts || []).length);
+  await step('convertRegionPrices', async () => Object.keys((await convert('0.99')).regions || {}).length);
+  const id = 'tikboz_probe_tmp';
+  await step('create US-only product', async () => {
+    const body = { packageName: PACKAGE, productId: id, listings: [{ languageCode: 'en-US', title: 'Probe', description: 'Temporary probe product' }],
+      purchaseOptions: [{ purchaseOptionId: 'buy', buyOption: { legacyCompatible: true }, regionalPricingAndAvailabilityConfigs: [{ regionCode: 'US', price: money('0.99'), availability: 'AVAILABLE' }] }] };
+    return (await call('PATCH', `${app}/oneTimeProducts/${id}${q({ allowMissing: 'true', 'regionsVersion.version': '2022/02', updateMask: 'listings,purchaseOptions' })}`, { body })).productId;
+  });
+  await step('delete probe product', async () => { await call('DELETE', `${app}/oneTimeProducts/${id}`); return 'deleted'; });
+  return out;
+}
+
 async function catalogApply({ file, dryRun }) {
   const cat = JSON.parse(fs.readFileSync(file, 'utf8'));
   const out = { packageName: PACKAGE, dryRun: Boolean(dryRun), results: [], errors: [] };
@@ -381,6 +397,7 @@ async function main() {
   else if (cmd === 'upload') result = await upload({ aab: a.aab, track: a.track, name: a.name, notesFile: a['notes-file'], status: a.status || 'completed' });
   else if (cmd === 'verify') result = await verify({ track: a.track, versionCode: a['version-code'] });
   else if (cmd === 'products') result = await products();
+  else if (cmd === 'probe') result = await probe();
   else if (cmd === 'catalog-apply') {
     result = await catalogApply({ file: a.file, dryRun: Boolean(a['dry-run']) });
     console.log(JSON.stringify(result, null, 2));

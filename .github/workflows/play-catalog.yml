@@ -38,6 +38,8 @@ jobs:
           node-version: "20"
       - name: Play API client (offline test)
         run: node --test tools/play/play.test.mjs
+      - name: Diagnose (temporary product, deleted)
+        run: node tools/play/play.mjs probe | tee "$RUNNER_TEMP/probe.json"
       - name: Create / activate products
         run: |
           extra=""
@@ -49,6 +51,6 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          { echo "## Google Play store products"; for f in catalog products; do
+          { echo "## Google Play store products"; for f in probe catalog products; do
               [ -f "$RUNNER_TEMP/$f.json" ] && { echo "### $f"; echo '```json'; cat "$RUNNER_TEMP/$f.json"; echo '```'; }
             done; } >> "$GITHUB_STEP_SUMMARY"
