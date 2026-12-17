@@ -476,8 +476,13 @@
         <div class="row-2"><label>البداية<input id="vaStart" type="datetime-local"></label><label>النهاية<input id="vaEnd" type="datetime-local"></label></div>
         <label>السبب / ملاحظة<input id="vaNote"></label>
         <div class="btn-row"><button class="primary" id="vaGo">تنفيذ</button></div>
-        <p class="muted">ملاحظة: إلغاء أو إيقاف VIP هنا يوقف المزايا داخل TIKBOZ فقط. اشتراك Google Play المدفوع يُلغيه المستخدم من متجر Play (أو يُسترجع من Play Console)، وتصل الحالة تلقائياً عبر إشعارات RTDN.</p>
-        <h4>السجل</h4><div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>المصدر</th><th>الحالة</th><th>من</th><th>إلى</th><th>الطريقة</th></tr></thead><tbody>${v.history.map((h) => `<tr><td>${dt(h.createdAt)}</td><td>${e(h.kind || '—')}</td><td>${e(VIP_SRC[h.source] || h.source || '—')}${h.storeState ? `<br><small class="muted">${e(h.storeState)}</small>` : ''}</td><td>${statusBadge(h.status)}</td><td>${dt(h.startsAt)}</td><td>${dt(h.expiresAt)}</td><td>${e(h.method)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">لا يوجد</td></tr>'}</tbody></table></div></div>`, (body, close) => {
+        <p class="muted">ملاحظة: إلغاء أو إيقاف VIP هنا يوقف المزايا داخل TIKBOZ فقط. اشتراك Google Play المدفوع يُلغيه المستخدم من متجر Play (أو يُسترجع من Play Console)، وتصل الحالة تلقائياً (إشعارات RTDN إن كانت مهيّأة، ومزامنة الخادم كل 30 دقيقة قرب التجديد) أو بزر «مزامنة مع Google».</p>
+        <h4>السجل</h4><div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>المصدر</th><th>الحالة</th><th>من</th><th>إلى</th><th>الطريقة</th></tr></thead><tbody>${v.history.map((h) => `<tr><td>${dt(h.createdAt)}</td><td>${e(h.kind || '—')}</td><td>${e(VIP_SRC[h.source] || h.source || '—')}${h.storeState ? `<br><small class="muted">${e(h.storeState)}</small>` : ''}</td><td>${statusBadge(h.status)}</td><td>${dt(h.startsAt)}</td><td>${dt(h.expiresAt)}</td><td>${e(h.method)}${h.method === 'google_play' ? `<br><button class="act" data-gpsync="${e(h.id)}">مزامنة مع Google</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">لا يوجد</td></tr>'}</tbody></table></div></div>`, (body, close) => {
+        // v1.9: re-read a Google Play subscription now (renewal, cancellation, expiry)
+        $$('[data-gpsync]', body).forEach((b) => b.addEventListener('click', (ev) => busy(ev.target, async () => {
+          const r = await api(`/admin/payments/play-subscriptions/${encodeURIComponent(b.dataset.gpsync)}/sync`, { method: 'POST', body: {} });
+          note(`Google Play: ${r.storeState || r.status || 'تمت المزامنة'}`, 'success'); close(); vipUserModal(id);
+        })));
         $('#vaGo', body).addEventListener('click', (ev) => busy(ev.target, async () => {
           const action = $('#vaAction', body).value;
           const payload = { action, planKey: $('#vaPlan', body).value || null, days: Number($('#vaDays', body).value), note: $('#vaNote', body).value, reason: $('#vaNote', body).value,
