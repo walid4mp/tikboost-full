@@ -271,7 +271,7 @@ const completeManualTask = asyncHandler(async (req, res) => {
   const key = String(req.params.key || '').trim();
   if (!key) throw new AppError('Task key required', 400);
   const settings = await getSettings();
-  const configured = Array.isArray(settings.dailyTasks?.items) && settings.dailyTasks.items.some((item) => item.key === key && ['manual_share', 'review_app'].includes(item.type));
+  const configured = Array.isArray(settings.dailyTasks?.items) && settings.dailyTasks.items.some((item) => item.key === key && item.type === 'manual_share');
   if (!configured) throw new AppError('Manual task not found', 404, 'MANUAL_TASK_NOT_FOUND');
   await serialisedClaim(req.user.id, () => markManualTask(req.user.id, key));
   const usage = await getOrCreateDailyUsage(req.user.id);
