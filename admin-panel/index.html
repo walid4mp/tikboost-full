@@ -524,7 +524,7 @@
         <input type="hidden" id="packageId" />
         <div class="grid-2 contact-grid">
           <div><label>اسم الباقة</label><input id="packageName" /></div>
-          <div><label>Slug</label><input id="packageSlug" placeholder="starter" /></div>
+          <div><label>معرّف منتج Google Play (Slug)</label><input id="packageSlug" dir="ltr" placeholder="points_100k" pattern="[a-z0-9][a-z0-9_.]*" /><small class="muted">يجب أن يطابق معرّف المنتج في Play Console حرفياً؛ لا تُعرض الباقة للبيع إلا إذا كان المنتج نشطاً هناك.</small></div>
           <div><label>السعر</label><input id="packagePrice" type="number" min="0" step="0.01" /></div>
           <div><label>العملة</label><input id="packageCurrency" value="USD" /></div>
           <div><label>النقاط</label><input id="packagePoints" type="number" min="0" /></div>

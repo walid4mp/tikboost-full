@@ -105,10 +105,10 @@ test('7. "+5" rule limits: per day and cool-down are enforced from the ledger; p
 
 test('8. VIP executor gets the bonus of HIS plan (the perk shown in the shop) — enforced by the server', async () => {
   const s = await getSettings();
-  const vip = await user({ vipProUntil: new Date(Date.now() + 5 * 86400000), vipPlanKey: 'vip_pro' });
-  const plan = s.vipPro.plans.find((p) => p.key === 'vip_pro');
+  const vip = await user({ vipProUntil: new Date(Date.now() + 5 * 86400000), vipPlanKey: 'vip_pro_monthly' });
+  const plan = s.vipPro.plans.find((p) => p.key === 'vip_pro_monthly');
   assert.equal(taskBonus.rawBonus(s, vip, { type: 'VIEWS', vipPriority: true, perTaskReward: 4n }), BigInt(plan.bonusPerTask));
-  const expired = await user({ vipProUntil: new Date(Date.now() - 1000), vipPlanKey: 'vip_pro' });
+  const expired = await user({ vipProUntil: new Date(Date.now() - 1000), vipPlanKey: 'vip_pro_monthly' });
   assert.equal(taskBonus.rawBonus(s, expired, { type: 'VIEWS', vipPriority: true, perTaskReward: 4n }), 5n, 'expired VIP = regular user');
 });
 

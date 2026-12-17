@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:in_app_purchase_android/in_app_purchase_android.dart';
 import 'package:flutter/material.dart' hide Text;
 import '../i18n/tr_text.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,7 +10,7 @@ import '../providers/auth_provider.dart';
 import '../services/api_client.dart';
 import '../services/play_billing.dart';
 
-/// TIKBOZ v1.8 shop: Google Play Billing is the only way to pay (points packages, offers, VIP subscriptions).
+/// TIKBOZ v1.9 shop (only items Google Play returns as active are shown, at Google Play's price): Google Play Billing is the only way to pay (points packages, offers, VIP subscriptions).
 /// The server verifies every purchase with the Google Play Developer API before adding points or activating VIP;
 /// the result the phone reports is never trusted alone (lib/services/play_billing.dart).
 class ShopScreen extends ConsumerStatefulWidget {
@@ -42,6 +43,12 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
   StreamSubscription<List<PurchaseDetails>>? _purchaseSubscription;
   final InAppPurchase _billing = InAppPurchase.instance;
   final Map<String, _Intent> _intents = {};
+  /// v1.9: product details Google Play returned for this device/account. Only these can be bought.
+  final Map<String, ProductDetails> _buyDetails = {};
+  final Map<String, ProductDetails> _priceDetails = {};
+  final Map<String, String> _introLabel = {};
+  /// null = still asking Google Play; false = Google Play Billing unavailable on this device.
+  bool? billingReady;
 
   @override
   void initState() {
@@ -80,12 +87,69 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
         catalog = PlayCatalog.fromJson(Map<String, dynamic>.from(results[3].data as Map));
         discounts = discountData;
       });
+      await _loadStoreProducts();
     } catch (e) {
       if (mounted) setState(() => loadError = userFriendlyApiError(e, fallback: 'تعذر تحميل المتجر. تحقق من الاتصال وحاول مرة أخرى.'));
     } finally {
       if (mounted) setState(() => loading = false);
     }
   }
+
+  /// v1.9: asks Google Play which of the server's products exist and are active for this user, with their local price.
+  Future<void> _loadStoreProducts() async {
+    final ids = <String>{
+      ...catalog.all,
+      for (final d in discounts)
+        if (d['plans'] is List)
+          for (final p in (d['plans'] as List).whereType<Map>()) '${p['playProductId'] ?? ''}'.trim(),
+    }..remove('');
+    if (!catalog.configured || ids.isEmpty) {
+      if (mounted) setState(() { _buyDetails.clear(); _priceDetails.clear(); _introLabel.clear(); billingReady = catalog.configured; });
+      return;
+    }
+    try {
+      if (!await _billing.isAvailable()) { if (mounted) setState(() => billingReady = false); return; }
+      final response = await _billing.queryProductDetails(ids);
+      final buy = <String, ProductDetails>{}, price = <String, ProductDetails>{}, intro = <String, String>{};
+      final byId = <String, List<ProductDetails>>{};
+      for (final d in response.productDetails) { byId.putIfAbsent(d.id, () => []).add(d); }
+      byId.forEach((id, list) {
+        if (list.length == 1 || list.first is! GooglePlayProductDetails) { buy[id] = list.first; price[id] = list.first; return; }
+        final offers = <String?>[];
+        for (final d in list) {
+          final g = d as GooglePlayProductDetails;
+          final i = g.subscriptionIndex;
+          final all = g.productDetails.subscriptionOfferDetails;
+          offers.add(i != null && all != null && i < all.length ? all[i].offerId : null);
+        }
+        final choice = choosePlayVariant(offers);
+        if (choice == null) return;
+        buy[id] = list[choice.buyIndex];
+        price[id] = list[choice.priceIndex];
+        if (choice.buyIndex != choice.priceIndex) {
+          final g = list[choice.buyIndex] as GooglePlayProductDetails;
+          final phases = g.productDetails.subscriptionOfferDetails?[g.subscriptionIndex!].pricingPhases;
+          if (phases != null && phases.isNotEmpty) {
+            final f = phases.first;
+            final label = playIntroLabel(priceMicros: f.priceAmountMicros, formattedPrice: f.formattedPrice, billingPeriod: f.billingPeriod);
+            if (label != null) intro[id] = label;
+          }
+        }
+      });
+      if (!mounted) return;
+      setState(() {
+        _buyDetails..clear()..addAll(buy);
+        _priceDetails..clear()..addAll(price);
+        _introLabel..clear()..addAll(intro);
+        billingReady = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() { _buyDetails.clear(); _priceDetails.clear(); billingReady = false; });
+    }
+  }
+
+  bool _onSale(String productId) => _buyDetails.containsKey(productId.trim());
+  String? _playPrice(String productId) => _priceDetails[productId.trim()]?.price;
 
   /// Opens Google Play for a one-time product (points package or offer) or a subscription (VIP plan).
   Future<void> _buy(String productId, _Intent intent) async {
@@ -97,11 +161,10 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     setState(() => submitting = true);
     try {
       if (!await _billing.isAvailable()) throw Exception(tr('Google Play Billing غير متاح على هذا الجهاز. ثبّت التطبيق من Google Play.'));
-      final response = await _billing.queryProductDetails({productId});
-      if (response.error != null) throw Exception(response.error!.message);
-      if (response.productDetails.isEmpty) throw Exception(tr('هذا المنتج غير متاح في Google Play حالياً.'));
+      final details = _buyDetails[productId];
+      if (details == null) throw Exception(tr('هذا المنتج غير متاح في Google Play حالياً.'));
       _intents[productId] = intent;
-      final param = PurchaseParam(productDetails: response.productDetails.first, applicationUserName: accountId);
+      final param = PurchaseParam(productDetails: details, applicationUserName: accountId);
       final started = intent.subscription
           ? await _billing.buyNonConsumable(purchaseParam: param)
           : await _billing.buyConsumable(purchaseParam: param, autoConsume: false);
@@ -273,7 +336,9 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
   @override
   Widget build(BuildContext context) {
     if (loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    final plans = vipPlans;
+    final plans = vipPlans.where((p) => p is Map && _onSale('${p['productId'] ?? p['key'] ?? ''}')).toList();
+    final sellableOffers = offers.where((o) => _onSale('${(o as Map)['playProductId'] ?? ''}')).toList();
+    final sellablePackages = packages.where((p) => p is Map && _onSale('${p['slug'] ?? ''}')).toList();
     final canBuyVip = vipCanPurchase(vipStatus);
     return Scaffold(
       appBar: AppBar(
@@ -293,11 +358,12 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
             _hero(),
             if (loadError != null) ...[const SizedBox(height: 14), _ErrorBox(text: loadError!, onRetry: load)],
             if (loadError == null && !catalog.configured) ...[const SizedBox(height: 14), const _ErrorBox(text: 'الشراء عبر Google Play غير متاح مؤقتاً. حاول لاحقاً.')],
-            if (offers.isNotEmpty) ...[
+            if (loadError == null && catalog.configured && billingReady == false) ...[const SizedBox(height: 14), _ErrorBox(text: 'Google Play Billing غير متاح على هذا الجهاز. ثبّت التطبيق من Google Play وسجّل الدخول بحساب Google.', onRetry: load)],
+            if (sellableOffers.isNotEmpty) ...[
               const SizedBox(height: 18),
-              _sectionTitle('🎁 عروض خاصة لك', '${offers.length}'),
+              _sectionTitle('🎁 عروض خاصة لك', '${sellableOffers.length}'),
               const SizedBox(height: 10),
-              ...offers.map((item) => _offerCard(Map<String, dynamic>.from(item))),
+              ...sellableOffers.map((item) => _offerCard(Map<String, dynamic>.from(item))),
             ],
             const SizedBox(height: 18),
             if (vipStatus['active'] == true) ...[_vipStatusCard(), const SizedBox(height: 12)],
@@ -309,12 +375,12 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
               ...plans.asMap().entries.map((e) => _vipCard(Map<String, dynamic>.from(e.value), e.key)),
               const SizedBox(height: 18),
             ],
-            _sectionTitle('💎 باقات النقاط', '${packages.length}'),
+            _sectionTitle('💎 باقات النقاط', '${sellablePackages.length}'),
             const SizedBox(height: 10),
-            if (packages.isEmpty)
+            if (sellablePackages.isEmpty)
               const _EmptyShop()
             else
-              ...packages.asMap().entries.map((e) => _packageCard(Map<String, dynamic>.from(e.value), e.key)),
+              ...sellablePackages.asMap().entries.map((e) => _packageCard(Map<String, dynamic>.from(e.value), e.key)),
             const SizedBox(height: 16),
             OutlinedButton.icon(
               onPressed: restoring ? null : _restore,
@@ -404,8 +470,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
           if ('${offer['description'] ?? ''}'.isNotEmpty) ...[const SizedBox(height: 3), Text('${offer['description']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.textMuted, fontSize: 10))],
           const SizedBox(height: 6),
           Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            if (old > 0) Text('${(old / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.textMuted, decoration: TextDecoration.lineThrough, fontSize: 10)),
-            Text('${(cents / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w900)),
+            if (old > 0 && _playPrice(productId) == null) Text('${(old / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.textMuted, decoration: TextDecoration.lineThrough, fontSize: 10)),
+            Text(_playPrice(productId) ?? '${(cents / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w900)),
             if (discount != null) _Tag(text: '-$discount%'),
           ]),
         ])),
@@ -467,7 +533,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     final cents = (plan['priceCents'] as num?)?.toInt() ?? 0;
     final days = (plan['durationDays'] as num?)?.toInt() ?? 30;
     final bonus = (plan['bonusPerTask'] as num?)?.toInt() ?? 0;
-    final popular = key == 'vip_pro';
+    final popular = key == 'vip_pro_monthly';
     final productId = '${plan['productId'] ?? plan['key'] ?? ''}';
     return Container(
       margin: const EdgeInsets.only(bottom: 11),
@@ -492,7 +558,8 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
           const SizedBox(height: 4),
           Text('$days يوم • +$bonus نقطة لكل مهمة', style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
           const SizedBox(height: 8),
-          Text('${(cents / 100).toStringAsFixed(2)} ${plan['currency'] ?? vip['currency'] ?? 'USD'}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+          Text(_playPrice(productId) ?? '${(cents / 100).toStringAsFixed(2)} ${plan['currency'] ?? vip['currency'] ?? 'USD'}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+          if (_introLabel[productId] != null) ...[const SizedBox(height: 4), _Tag(text: _introLabel[productId]!)],
         ])),
         IconButton(
           tooltip: tr('عرض مميزات VIP'),
@@ -550,7 +617,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
     final discounted = (p['discountedPriceCents'] as num?)?.toInt() ?? price;
     final currency = '${plan['currency'] ?? vip['currency'] ?? 'USD'}';
     final playProduct = '${p['playProductId'] ?? ''}'.trim();
-    final Widget action = playProduct.isEmpty
+    final Widget action = playProduct.isEmpty || !_onSale(playProduct)
         ? const Text('غير متاح عبر Google Play بعد', style: TextStyle(color: AppColors.textMuted, fontSize: 11.5))
         : FilledButton(
             onPressed: submitting || !catalog.configured ? null : () => _buy(playProduct, _Intent(subscription: true, planKey: key, discountRewardId: '${d['id']}')),
@@ -563,7 +630,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
           Text('${plan['name'] ?? key}', style: const TextStyle(fontWeight: FontWeight.w800)),
           Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text('${(price / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.textMuted, decoration: TextDecoration.lineThrough, fontSize: 11)),
-            Text('${(discounted / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w900)),
+            Text(_playPrice(playProduct) ?? '${(discounted / 100).toStringAsFixed(2)} $currency', style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w900)),
           ]),
         ])),
         const SizedBox(width: 8),
@@ -597,7 +664,7 @@ class _ShopScreenState extends ConsumerState<ShopScreen> {
           const SizedBox(height: 3),
           Text('${total.toString()} نقطة', style: const TextStyle(color: AppColors.blue, fontWeight: FontWeight.w800)),
           const SizedBox(height: 5),
-          Text('${(cents / 100).toStringAsFixed(2)} ${pkg['currency'] ?? 'USD'}', style: const TextStyle(fontWeight: FontWeight.w900)),
+          Text(_playPrice('${pkg['slug'] ?? ''}') ?? '${(cents / 100).toStringAsFixed(2)} ${pkg['currency'] ?? 'USD'}', style: const TextStyle(fontWeight: FontWeight.w900)),
         ])),
         FilledButton.icon(
           key: Key('buy-${pkg['id']}'),

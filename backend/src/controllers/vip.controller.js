@@ -46,7 +46,7 @@ const status = asyncHandler(async (req, res) => {
 const listAdmin = asyncHandler(async (_req, res) => {
   const rows = await prisma.vipSubscription.findMany({ orderBy: { createdAt: 'desc' }, take: 100, include: { user: { select: { id: true, name: true, email: true, vipProUntil: true } } } });
   res.json({ success: true, items: rows.map((row) => {
-    const { notes: _notes, ...safeRow } = row;
+    const { notes: _notes, tokenEnc: _tokenEnc, ...safeRow } = row;
     return {
     ...safeRow,
     transactionId: row.reference || null,
@@ -78,11 +78,8 @@ const actionAdmin = asyncHandler(async (req, res) => {
     await notify(row.userId, 'VIP PRO', 'تم رفض طلب VIP PRO. تواصل مع الدعم إذا كان هناك خطأ.', 'warning');
     return res.json({ success: true, item: await prisma.vipSubscription.findUnique({ where: { id: row.id } }) });
   }
-  const out = await vipService.grant({ userId: row.userId, planKey: row.planKey || null, subscriptionId: row.id, kind: 'PAID', actor: req.user });
-  await R.settleDiscountForSubscription(prisma, row.id, true); // the reserved wheel discount (if any) is now used
-  const expires = out.user.vipProUntil;
-  await notify(row.userId, 'تم تفعيل VIP PRO 👑', `تم تفعيل VIP PRO حتى ${new Date(expires).toISOString().slice(0, 10)}.`, 'success');
-  res.json({ success: true, item: out.subscription, expiresAt: expires });
+  // v1.9: a paid VIP comes only from Google Play (verified by the server); an old manual request cannot be approved
+  throw new AppError('طرق الدفع القديمة أُزيلت: لا يمكن اعتماد طلب VIP يدوي. استخدم «منح VIP» المسجّل إن لزم التعويض.', 410, 'PAYMENT_METHOD_REMOVED');
 });
 
 const grantAdmin = asyncHandler(async (req, res) => {

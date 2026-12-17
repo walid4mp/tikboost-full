@@ -26,9 +26,9 @@ test.beforeEach(() => T.reset());
 test('VIP 1. free grant by admin: active, badge, plan, history row, audit', async () => {
   const admin = await user({ role: 'SUPER_ADMIN' });
   const u = await user();
-  await vip.grant({ userId: u.id, planKey: 'vip_pro', days: 30, kind: 'ADMIN_GRANT', actor: admin });
+  await vip.grant({ userId: u.id, planKey: 'vip_pro_monthly', days: 30, kind: 'ADMIN_GRANT', actor: admin });
   const st = await vip.statusFor(fresh(u.id));
-  assert.equal(st.active, true); assert.equal(st.planKey, 'vip_pro'); assert.ok(st.badge && st.badge.icon);
+  assert.equal(st.active, true); assert.equal(st.planKey, 'vip_pro_monthly'); assert.ok(st.badge && st.badge.icon);
   assert.ok(st.daysLeft >= 29 && st.daysLeft <= 30);
   assert.equal(rows('vipSubscription').filter((s) => s.userId === u.id && s.status === 'ACTIVE').length, 1);
   assert.equal(rows('adminLog').filter((l) => l.action === 'VIP_ADMIN_GRANT').length, 1);
@@ -69,18 +69,18 @@ test('VIP 4. expiry: once vipProUntil passes the user is a regular user everywhe
   assert.equal(await vip.sweepExpired(), 1);
 });
 
-test('VIP 5. paid request approved once: a second approval click cannot extend twice; reject only PENDING', async () => {
+test('VIP 5. v1.9: an old manual VIP request can no longer be approved (Google Play only); it can be rejected once', async () => {
   const admin = await user({ role: 'SUPER_ADMIN' });
   const u = await user();
   const req1 = await T.fake.vipSubscription.create({ data: { userId: u.id, status: 'PENDING', planKey: 'vip_monthly', priceCents: 499 } });
   const a = await call(vipCtrl.actionAdmin, { user: admin, params: { id: req1.id }, body: { decision: 'APPROVED' } });
-  assert.equal(a.status, 200, JSON.stringify(a.body));
-  const end = fresh(u.id).vipProUntil;
-  const b = await call(vipCtrl.actionAdmin, { user: admin, params: { id: req1.id }, body: { decision: 'APPROVED' } });
-  assert.equal(b.status, 409);
-  assert.equal(fresh(u.id).vipProUntil.getTime(), end.getTime());
+  assert.equal(a.status, 410, JSON.stringify(a.body));
+  assert.equal(a.body.code, 'PAYMENT_METHOD_REMOVED');
+  assert.equal(fresh(u.id).vipProUntil || null, null);
   const c = await call(vipCtrl.actionAdmin, { user: admin, params: { id: req1.id }, body: { decision: 'REJECTED' } });
-  assert.equal(c.status, 409, 'an active subscription is not "rejected"');
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  const d = await call(vipCtrl.actionAdmin, { user: admin, params: { id: req1.id }, body: { decision: 'REJECTED' } });
+  assert.equal(d.status, 409);
 });
 
 test('VIP 6. daily reward: VIP only, once per day, configurable (no fixed value in the app)', async () => {
@@ -99,7 +99,7 @@ test('VIP 6. daily reward: VIP only, once per day, configurable (no fixed value 
 
 async function pendingPurchase(u, over = {}) {
   const pkg = await T.fake.pointPackage.create({ data: { name: 'P', slug: `p-${Math.random()}`, priceCents: 499, points: 1000n, bonusPoints: 0n } });
-  return T.fake.purchase.create({ data: { userId: u.id, packageId: pkg.id, pointsGiven: 1000n, priceCents: 499, currency: 'USD', method: 'paypal', status: 'PENDING', ...over } });
+  return T.fake.purchase.create({ data: { userId: u.id, packageId: pkg.id, pointsGiven: 1000n, priceCents: 499, currency: 'USD', method: 'google_play', status: 'PENDING', ...over } });
 }
 
 test('PAY 1. no points while PENDING or FAILED; approval credits once even on a double click', async () => {
@@ -114,6 +114,17 @@ test('PAY 1. no points while PENDING or FAILED; approval credits once even on a 
   await payments.close(failed.id, 'FAILED', { reason: 'card declined' });
   await assert.rejects(() => payments.approve(failed.id, { actor: admin }), (e) => e.code === 'PURCHASE_STATE');
   assert.equal(fresh(u.id).points, 1000n);
+});
+
+test('PAY 1b. v1.9: an old manual / PayPal request cannot be approved any more (no points), only rejected', async () => {
+  const admin = await user({ role: 'SUPER_ADMIN' });
+  const u = await user();
+  for (const method of ['manual_transfer', 'paypal', 'baridimob', 'binance_pay']) {
+    const p = await pendingPurchase(u, { method });
+    await assert.rejects(() => payments.approve(p.id, { actor: admin }), (e) => e.code === 'PAYMENT_METHOD_REMOVED');
+    await payments.close(p.id, 'REJECTED', { actor: admin, reason: 'method removed' });
+  }
+  assert.equal(fresh(u.id).points, 0n);
 });
 
 test('PAY 2. refund takes the points back; if already spent, the balance stops at 0 and the shortfall is recorded', async () => {

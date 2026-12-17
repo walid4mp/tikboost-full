@@ -34,6 +34,8 @@ module.exports = {
   GOOGLE_PLAY_RTDN_AUDIENCE: process.env.GOOGLE_PLAY_RTDN_AUDIENCE || '',
   GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT: process.env.GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT || '',
   GOOGLE_PLAY_RTDN_TOKEN: process.env.GOOGLE_PLAY_RTDN_TOKEN || '',
+  // v1.9: key that encrypts stored subscription purchase tokens (defaults to a key derived from JWT_REFRESH_SECRET)
+  PLAY_TOKEN_KEY: process.env.PLAY_TOKEN_KEY || '',
   ENABLE_LEGACY_PASSWORD_RESET:
     (process.env.ENABLE_LEGACY_PASSWORD_RESET || 'false') === 'true',
   EMAIL_OTP_TTL_MIN: parseInt(process.env.EMAIL_OTP_TTL_MIN || '10', 10),

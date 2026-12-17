@@ -585,6 +585,8 @@ model VipSubscription {
   linkedTokenHash String?   // the previous purchase token (upgrade / re-subscribe)
   lastSyncedAt    DateTime?
   revokedAt       DateTime?
+  // v1.9: the purchase token, encrypted (AES-256-GCM), so the server can re-read the subscription from Google itself
+  tokenEnc        String?
 
   @@index([source, status])
 

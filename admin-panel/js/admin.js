@@ -438,7 +438,37 @@ async function loadPaymentSettings() {
       <div class="warn-item ${rtdn.configured ? 'info' : 'warn'}">الإشعارات الفورية RTDN: ${rtdn.configured ? `مهيّأة (${esc(rtdn.mode)})` : 'غير مهيّأة — التجديد والإلغاء والاسترداد لن تصل تلقائياً'}<br><small dir="ltr">${esc(rtdn.endpoint || '')}</small></div>
     </div>
     <p class="muted" style="margin-top:10px">المنتجات: معرّف كل باقة نقاط (slug) = معرّف منتج داخل التطبيق في Play Console، ومعرّف كل خطة VIP = معرّف اشتراك، ولكل عرض «معرّف منتج Google Play» خاص به.</p>
-    <p class="muted">الطرق المُزالة: ${(data.removed || []).map((k) => `<code>${esc(k)}</code>`).join(' ')}</p>`;
+    <p class="muted">الطرق المُزالة: ${(data.removed || []).map((k) => `<code>${esc(k)}</code>`).join(' ')}</p>
+    <div id="playCatalogBox" style="margin-top:16px"><div class="muted">…</div></div>`;
+    loadPlayCatalog(false);
+  } catch (e) { box.innerHTML = `<div class="result-box bad">${esc(e.message)}</div>`; }
+}
+
+// v1.9: every product sold, with its state in Play Console. Only ACTIVE products are offered in the app.
+async function loadPlayCatalog(refresh) {
+  const box = document.getElementById('playCatalogBox'); if (!box) return;
+  try {
+    const d = refresh ? await api('/admin/payments/play-catalog/refresh', { method: 'POST', body: {} }) : await api('/admin/payments/play-catalog');
+    const KIND = { points: '💎 نقاط', offer: '🎁 عرض', vip: '👑 VIP' };
+    const ST = { ACTIVE: ['green', 'نشط في Play'], INACTIVE: ['warn', 'غير مفعّل في Play'], MISSING: ['red', 'غير موجود في Play'], UNKNOWN: ['gray', 'غير معروف'] };
+    const rows = (d.rows || []).map((r) => {
+      const st = ST[r.play] || ST.UNKNOWN;
+      return `<tr><td>${KIND[r.kind] || r.kind}</td><td>${esc(r.name || '')}</td><td dir="ltr"><code>${esc(r.productId || '')}</code></td>
+        <td>$${(Number(r.priceCents || 0) / 100).toFixed(2)}${r.period ? `<br><small>${esc(r.period)}</small>` : ''}</td><td>${r.points ? esc(r.points) : (r.bonusPerTask != null ? `+${r.bonusPerTask}/مهمة` : '—')}</td>
+        <td>${r.enabled ? 'مفعّل' : '<span class="muted">موقوف</span>'}</td><td><span class="badge ${st[0]}">${st[1]}</span></td><td>${r.onSale ? '✅ معروض للبيع' : '⛔ مخفي'}</td></tr>`;
+    }).join('');
+    box.innerHTML = `<div class="toolbar"><h3 style="margin:0">منتجات Google Play</h3>
+        <button class="primary" id="playCatalogRefresh">قراءة Play Console الآن</button>
+        <button id="playSweepNow">مزامنة الاشتراكات والاستردادات الآن</button></div>
+      <div class="warn-list"><div class="warn-item ${d.checked ? 'info' : 'error'}">${d.checked ? `آخر قراءة لـ Play Console: ${esc(d.checkedAt ? new Date(d.checkedAt).toLocaleString() : '')}${d.stale ? ' (قديمة: تعذرت القراءة الأخيرة)' : ''}` : `تعذرت قراءة Play Console (${esc(d.error || 'غير مهيّأ')}): لا يُعرض أي منتج للبيع حتى تنجح القراءة.`}</div></div>
+      <p class="muted">يُعرض المنتج في التطبيق فقط إذا كان مفعّلاً هنا <b>ونشطاً</b> في Play Console. السعر الذي يدفعه المشتري هو سعر Play Console (يظهر في التطبيق من Google Play بعملة المستخدم)؛ السعر هنا مرجعي.</p>
+      <div class="table-wrap"><table><thead><tr><th>النوع</th><th>الاسم</th><th>معرّف المنتج</th><th>السعر المرجعي</th><th>النقاط / الميزة</th><th>في TIKBOZ</th><th>في Play</th><th>في التطبيق</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${(d.unusedInPlay || []).length ? `<p class="muted">منتجات في Play غير مرتبطة بشيء هنا: ${(d.unusedInPlay || []).map((x) => `<code>${esc(x.productId)}</code>`).join(' ')}</p>` : ''}`;
+    document.getElementById('playCatalogRefresh').onclick = () => loadPlayCatalog(true);
+    document.getElementById('playSweepNow').onclick = async () => {
+      try { const r = await api('/admin/payments/play-sweep', { method: 'POST', body: {} }); toast(`تمت المزامنة: ${r.synced || 0} اشتراك، ${r.refunded || 0} استرداد نقاط، ${r.revoked || 0} إلغاء VIP`, 'success'); }
+      catch (e) { toast(e.message, 'err'); }
+    };
   } catch (e) { box.innerHTML = `<div class="result-box bad">${esc(e.message)}</div>`; }
 }
 async function showPaymentReceipt(item, type='purchase') {
@@ -477,8 +507,8 @@ async function loadPurchases() {
         <td>${new Date(p.createdAt).toLocaleString()}</td>
         <td>
           ${p.status==='PENDING' ? `
-            <button class="act success" data-act="approve" data-id="${p.id}">اعتماد</button>
             <button class="act danger"  data-act="reject"  data-id="${p.id}">رفض</button>
+            ${p.method !== 'google_play' ? '<br><small class="muted">طريقة دفع قديمة أُزيلت: لا اعتماد. للتعويض استخدم منح النقاط المسجّل.</small>' : ''}
           ` : '-'}
         </td>
       </tr>
@@ -1120,7 +1150,7 @@ async function loadVip() {
     ]);
     const tbody=document.querySelector('#vipTable tbody');
     tbody.innerHTML='';
-    (data.items||[]).forEach(x=>tbody.insertAdjacentHTML('beforeend',`<tr><td>${esc(x.user?.name||'-')}<br><small>${esc(x.user?.email||'')}</small></td><td>$${(Number(x.priceCents||0)/100).toFixed(2)}</td><td>${esc(x.method||'-')}</td><td><b>${esc(x.transactionId||'-')}</b><br>${x.hasReceipt?`<button class="act vip-receipt" data-id="${x.id}">عرض الإثبات</button>`:'<small class="muted">بدون صورة</small>'}</td><td>${esc(x.status)}</td><td>${new Date(x.createdAt).toLocaleString()}</td><td>${x.status==='PENDING'?`<button class="act success vip-action" data-id="${x.id}" data-decision="APPROVED">تفعيل</button> <button class="act danger vip-action" data-id="${x.id}" data-decision="REJECTED">رفض</button>`:'—'}</td></tr>`));
+    (data.items||[]).forEach(x=>tbody.insertAdjacentHTML('beforeend',`<tr><td>${esc(x.user?.name||'-')}<br><small>${esc(x.user?.email||'')}</small></td><td>$${(Number(x.priceCents||0)/100).toFixed(2)}</td><td>${esc(x.method||'-')}</td><td><b>${esc(x.transactionId||'-')}</b><br>${x.hasReceipt?`<button class="act vip-receipt" data-id="${x.id}">عرض الإثبات</button>`:'<small class="muted">بدون صورة</small>'}</td><td>${esc(x.status)}</td><td>${new Date(x.createdAt).toLocaleString()}</td><td>${x.status==='PENDING'?`<button class="act danger vip-action" data-id="${x.id}" data-decision="REJECTED">رفض</button><br><small class="muted">طريقة دفع قديمة: لا تفعيل (Google Play فقط)</small>`:'—'}</td></tr>`));
     document.querySelectorAll('.vip-action').forEach(b=>b.onclick=async()=>{try{await api(`/admin/vip/subscriptions/${b.dataset.id}/action`,{method:'POST',body:{decision:b.dataset.decision}});toast('تم تحديث الطلب','success');loadVip();}catch(e){toast(e.message,'err');}});
     document.querySelectorAll('.vip-receipt').forEach(b=>b.onclick=()=>{const item=(data.items||[]).find(x=>String(x.id)===String(b.dataset.id));if(item)showPaymentReceipt(item, 'vip');});
     const select=document.getElementById('vipGrantUser');
@@ -1135,20 +1165,23 @@ function renderVipPlans(plans){
   (plans.length?plans:[{key:'vip_monthly',name:'VIP PRO 30 يوم',priceCents:1000,durationDays:30,bonusPerTask:5,enabled:true,sortOrder:0}]).forEach((p,i)=>{
     const row=document.createElement('div'); row.className='card vip-plan-row'; row.style.cssText='padding:10px;margin-bottom:8px;display:grid;grid-template-columns:1.2fr .9fr .8fr .8fr auto auto;gap:8px;align-items:center';
     row.innerHTML=`<input class="vip-plan-key" value="${esc(p.key||`vip_${i+1}`)}" placeholder="المعرف"/><input class="vip-plan-name" value="${esc(p.name||'VIP PRO')}" placeholder="الاسم"/><input class="vip-plan-price" type="number" min="0" step="0.01" value="${Number(p.priceCents||0)/100}"/><input class="vip-plan-days" type="number" min="1" value="${p.durationDays||30}"/><label><input class="vip-plan-enabled" type="checkbox" ${p.enabled!==false?'checked':''}/> مفعّل</label><button type="button" class="act danger vip-plan-delete">حذف</button>`;
+    row.dataset.orig=JSON.stringify(p||{});
     row.querySelector('.vip-plan-delete').onclick=()=>row.remove(); box.appendChild(row);
   });
 }
 
 function collectVipPlans(){
-  return Array.from(document.querySelectorAll('#vipPlansEditor .vip-plan-row')).map((row,i)=>({
+  // v1.9: every other field of a plan (Google Play id, period, perks, badge, its own bonus) is kept as it was
+  return Array.from(document.querySelectorAll('#vipPlansEditor .vip-plan-row')).map((row,i)=>{ let orig={}; try{orig=JSON.parse(row.dataset.orig||'{}');}catch(_){} return ({
+    ...orig,
     key:row.querySelector('.vip-plan-key')?.value.trim()||`vip_${i+1}`,
     name:row.querySelector('.vip-plan-name')?.value.trim()||`VIP PRO ${i+1}`,
     priceCents:Math.round(Number(row.querySelector('.vip-plan-price')?.value||0)*100),
     durationDays:Number(row.querySelector('.vip-plan-days')?.value||30),
-    bonusPerTask:Number(document.getElementById('vipBonusPerTask')?.value||5),
+    bonusPerTask:orig.bonusPerTask!=null?Number(orig.bonusPerTask):Number(document.getElementById('vipBonusPerTask')?.value||5),
     enabled:!!row.querySelector('.vip-plan-enabled')?.checked,
     sortOrder:i,
-  }));
+  });});
 }
 
 async function saveVipPlans(){

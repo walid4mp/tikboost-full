@@ -106,3 +106,82 @@ test('when Google refuses automatic review the release is committed without send
   const v = await run(root, ['verify', '--track', 'alpha', '--version-code', '17']);
   assert.equal(v.out.found, true);
 }));
+
+/* ---------------- catalog-apply against a fake monetization API ---------------- */
+function fakeMonetization() {
+  const st = { otp: {}, subs: {}, offers: {}, calls: [] };
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      const u = new URL(req.url, 'http://x');
+      if (u.pathname === '/token') return send(200, { access_token: 'tok', expires_in: 3600 });
+      const p = decodeURIComponent(u.pathname.replace(/^.*\/applications\/[^/]+/, ''));
+      st.calls.push(`${req.method} ${p}`);
+      const b = body ? JSON.parse(body) : {};
+      if (p === '/pricing:convertRegionPrices') {
+        return send(200, { convertedRegionPrices: { US: { regionCode: 'US', price: b.price }, DZ: { regionCode: 'DZ', price: { currencyCode: 'DZD', units: '130' } } }, convertedOtherRegionsPrice: { usdPrice: b.price, eurPrice: { currencyCode: 'EUR', units: '1' } }, regionVersion: { version: '2025/03' } });
+      }
+      let m = p.match(/^\/oneTimeProducts\/([^/]+)(\/purchaseOptions:batchUpdateStates)?$/);
+      if (m) {
+        const id = m[1];
+        if (m[2]) { for (const r of b.requests) st.otp[id].purchaseOptions.find((o) => o.purchaseOptionId === r.activatePurchaseOptionRequest.purchaseOptionId).state = 'ACTIVE'; return send(200, {}); }
+        if (req.method === 'GET') return st.otp[id] ? send(200, st.otp[id]) : send(404, { error: { message: 'not found' } });
+        assert.equal(u.searchParams.get('allowMissing'), 'true');
+        assert.equal(u.searchParams.get('regionsVersion.version'), '2025/03');
+        assert.equal(b.purchaseOptions[0].buyOption.legacyCompatible, true);
+        st.otp[id] = { ...b, purchaseOptions: b.purchaseOptions.map((o) => ({ ...o, state: 'DRAFT' })) };
+        return send(200, st.otp[id]);
+      }
+      if (p === '/subscriptions' && req.method === 'POST') {
+        const id = u.searchParams.get('productId');
+        assert.equal(b.basePlans[0].autoRenewingBasePlanType.legacyCompatible, true);
+        st.subs[id] = { ...b, basePlans: b.basePlans.map((x) => ({ ...x, state: 'DRAFT' })) };
+        return send(200, st.subs[id]);
+      }
+      m = p.match(/^\/subscriptions\/([^/]+)(?:\/basePlans\/([^/:]+)(?::activate|\/offers(?:\/([^/:]+))?(:activate)?)?)?$/);
+      if (m) {
+        const [, id, bp, offerId, act] = m;
+        if (!bp) return st.subs[id] ? send(200, st.subs[id]) : send(404, { error: { message: 'not found' } });
+        if (p.endsWith(`${bp}:activate`)) { st.subs[id].basePlans.find((x) => x.basePlanId === bp).state = 'ACTIVE'; return send(200, {}); }
+        const key = `${id}/${bp}/${offerId || u.searchParams.get('offerId')}`;
+        if (act) { st.offers[key].state = 'ACTIVE'; return send(200, {}); }
+        if (req.method === 'GET') return st.offers[key] ? send(200, st.offers[key]) : send(404, { error: { message: 'not found' } });
+        st.offers[key] = { ...b, state: 'DRAFT' };
+        return send(200, st.offers[key]);
+      }
+      return send(400, { error: { message: `unexpected ${req.method} ${p}` } });
+    });
+  });
+  return { server, st };
+}
+
+test('catalog-apply creates and activates every product once, and is idempotent', async () => {
+  const { server, st } = fakeMonetization();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const root = `http://127.0.0.1:${server.address().port}`;
+  const file = path.join(path.dirname(script), 'catalog.json');
+  const cat = JSON.parse(fs.readFileSync(file, 'utf8'));
+  try {
+    const dry = await run(root, ['catalog-apply', '--file', file, '--dry-run', '1']);
+    assert.equal(dry.code, 0, dry.stderr);
+    assert.equal(Object.keys(st.otp).length, 0);
+    const r = await run(root, ['catalog-apply', '--file', file]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.out.errors.length, 0);
+    assert.equal(Object.keys(st.otp).length, cat.points.length + cat.offers.length);
+    assert.equal(Object.keys(st.subs).length, cat.vip.length);
+    for (const p of Object.values(st.otp)) assert.ok(p.purchaseOptions.every((o) => o.state === 'ACTIVE'));
+    for (const s of Object.values(st.subs)) assert.ok(s.basePlans.every((o) => o.state === 'ACTIVE'));
+    assert.equal(st.otp.points_100k.purchaseOptions[0].regionalPricingAndAvailabilityConfigs.find((x) => x.regionCode === 'US').price.nanos, 990000000);
+    assert.deepEqual(Object.keys(st.offers).sort(), ['vip_monthly/monthly/trial-3d', 'vip_pro_monthly/monthly/intro-50']);
+    assert.ok(Object.values(st.offers).every((o) => o.state === 'ACTIVE'));
+    assert.deepEqual(st.offers['vip_monthly/monthly/trial-3d'].phases[0].otherRegionsConfig, { free: {} });
+    const writes = st.calls.filter((c) => !c.startsWith('GET')).length;
+    const again = await run(root, ['catalog-apply', '--file', file]);
+    assert.equal(again.code, 0, again.stderr);
+    assert.ok(again.out.results.every((x) => x.existed && !x.created));
+    assert.equal(st.calls.filter((c) => !c.startsWith('GET')).length, writes, 'a second run writes nothing');
+  } finally { server.close(); }
+});

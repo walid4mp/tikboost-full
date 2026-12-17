@@ -130,6 +130,11 @@ r.put('/payments/methods', P('payments'), v16.putPaymentMethods);
 r.get('/payments/transactions', P(['payments', 'purchases']), v16.paymentTransactions);
 r.post('/payments/transactions/:id/action', P('payments'), v16.paymentAction);
 r.get('/payments/events', P('payments'), v16.paymentEvents);
+// v1.9: Google Play catalog state, re-read of a subscription, sweep (subscriptions due + refunds)
+r.get('/payments/play-catalog', P(['payments', 'purchases']), v16.playCatalogStatus);
+r.post('/payments/play-catalog/refresh', P('payments'), v16.playCatalogStatus);
+r.post('/payments/play-subscriptions/:id/sync', P(['payments', 'vip']), v16.playSubscriptionSync);
+r.post('/payments/play-sweep', P('payments'), v16.playSweep);
 
 r.get('/offers', P('offers'), offerCtrl.listAdmin);
 r.post('/offers', P('offers'), offerCtrl.createAdmin);

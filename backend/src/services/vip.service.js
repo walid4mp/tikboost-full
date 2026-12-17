@@ -194,7 +194,9 @@ function nextHigherPlan(settings, currentKey) {
   if (!list.length) return null;
   const i = list.findIndex((p) => p.key === currentKey);
   if (i < 0) return currentKey ? null : list[0];
-  return list[i + 1] || null;
+  // v1.9: the next LEVEL (more perks), not the same level for a longer period (monthly -> yearly is not an upgrade)
+  const level = Number(list[i].bonusPerTask) || 0;
+  return list.slice(i + 1).find((p) => (Number(p.bonusPerTask) || 0) > level) || null;
 }
 
 /** true when plan `a` is a higher tier than plan `b`. */
