@@ -1,0 +1,54 @@
+name: Google Play - create store products
+
+# Creates the TIKBOZ store products of tools/play/catalog.json in Play Console (one-time products for points and
+# offers, auto-renewing subscriptions for VIP) with the Android Publisher monetization API, then lists them.
+# Idempotent: an existing product is never modified (prices set by the owner stay), only activated if needed.
+# Never touches releases or tracks.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only show what would be created"
+        type: boolean
+        default: false
+  push:
+    branches: ["ops/play-catalog-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-catalog
+  cancel-in-progress: false
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_PACKAGE_NAME: com.whsto.tikboz
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Play API client (offline test)
+        run: node --test tools/play/play.test.mjs
+      - name: Create / activate products
+        run: |
+          extra=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then extra="--dry-run 1"; fi
+          node tools/play/play.mjs catalog-apply --file tools/play/catalog.json $extra | tee "$RUNNER_TEMP/catalog.json"
+      - name: Products now in Play Console
+        if: always()
+        run: node tools/play/play.mjs products | tee "$RUNNER_TEMP/products.json"
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## Google Play store products"; for f in catalog products; do
+              [ -f "$RUNNER_TEMP/$f.json" ] && { echo "### $f"; echo '```json'; cat "$RUNNER_TEMP/$f.json"; echo '```'; }
+            done; } >> "$GITHUB_STEP_SUMMARY"

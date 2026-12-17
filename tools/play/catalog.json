@@ -1,0 +1,32 @@
+{
+  "_comment": "TIKBOZ v1.9 store catalog. Single source of truth: tools/play/play.mjs creates these products in Google Play (prices in USD, converted by Google for every other region), and the backend migration 20261217120000_tikboz_v19_play_catalog inserts the same ids. A product id never changes once created.",
+  "currency": "USD",
+  "points": [
+    { "productId": "points_100k",  "priceUsd": "0.99",  "points": 100000,  "bonusPoints": 0,       "sortOrder": 10, "badge": "",            "nameAr": "باقة البداية",   "nameEn": "Starter pack" },
+    { "productId": "points_350k",  "priceUsd": "2.99",  "points": 300000,  "bonusPoints": 50000,   "sortOrder": 20, "badge": "+17%",        "nameAr": "الباقة الصغيرة", "nameEn": "Small pack" },
+    { "productId": "points_650k",  "priceUsd": "4.99",  "points": 500000,  "bonusPoints": 150000,  "sortOrder": 30, "badge": "+30%",        "nameAr": "الباقة المتوسطة", "nameEn": "Medium pack" },
+    { "productId": "points_1500k", "priceUsd": "9.99",  "points": 1000000, "bonusPoints": 500000,  "sortOrder": 40, "badge": "الأكثر طلباً", "nameAr": "الباقة الكبيرة", "nameEn": "Large pack" },
+    { "productId": "points_3500k", "priceUsd": "19.99", "points": 2000000, "bonusPoints": 1500000, "sortOrder": 50, "badge": "+75%",        "nameAr": "باقة المحترفين", "nameEn": "Pro pack" },
+    { "productId": "points_10m",   "priceUsd": "49.99", "points": 5000000, "bonusPoints": 5000000, "sortOrder": 60, "badge": "أفضل قيمة",   "nameAr": "الباقة الضخمة",  "nameEn": "Mega pack" }
+  ],
+  "offers": [
+    { "productId": "offer_welcome", "priceUsd": "0.99",  "oldPriceUsd": "2.99",  "points": 300000,  "packageId": "points_350k",  "audience": "NEW_USERS", "maxClaimsPerUser": 1, "sortOrder": 1, "titleAr": "عرض الترحيب", "titleEn": "Welcome offer", "descriptionAr": "مرة واحدة للحسابات الجديدة: 300 ألف نقطة بسعر رمزي.", "descriptionEn": "Once, for new accounts: 300K points." },
+    { "productId": "offer_weekly",  "priceUsd": "1.99",  "oldPriceUsd": "4.99",  "points": 500000,  "packageId": "points_650k",  "audience": "ALL", "maxClaimsPerUser": 4,  "sortOrder": 2, "titleAr": "عرض الأسبوع", "titleEn": "Weekly deal", "descriptionAr": "500 ألف نقطة بخصم 60%.", "descriptionEn": "500K points, 60% off." },
+    { "productId": "offer_monthly", "priceUsd": "6.99",  "oldPriceUsd": "14.99", "points": 1500000, "packageId": "points_1500k", "audience": "ALL", "maxClaimsPerUser": 2,  "sortOrder": 3, "titleAr": "عرض الشهر", "titleEn": "Monthly deal", "descriptionAr": "مليون ونصف نقطة بخصم 53%.", "descriptionEn": "1.5M points, 53% off." },
+    { "productId": "offer_yearly",  "priceUsd": "29.99", "oldPriceUsd": "79.99", "points": 8000000, "packageId": "points_10m",   "audience": "ALL", "maxClaimsPerUser": 1,  "sortOrder": 4, "titleAr": "عرض السنة", "titleEn": "Yearly deal", "descriptionAr": "8 ملايين نقطة بخصم 62%، مرة واحدة.", "descriptionEn": "8M points, 62% off, once." }
+  ],
+  "vip": [
+    { "productId": "vip_weekly",      "basePlanId": "weekly",    "period": "P1W", "durationDays": 7,   "priceUsd": "1.99",  "bonusPerTask": 25,  "sortOrder": 0, "badge": "",            "nameAr": "VIP أسبوعي",      "nameEn": "VIP Weekly" },
+    { "productId": "vip_monthly",     "basePlanId": "monthly",   "period": "P1M", "durationDays": 30,  "priceUsd": "4.99",  "bonusPerTask": 50,  "sortOrder": 1, "badge": "3 أيام مجاناً", "nameAr": "VIP شهري",        "nameEn": "VIP Monthly",
+      "offer": { "offerId": "trial-3d", "type": "free_trial", "duration": "P3D" } },
+    { "productId": "vip_pro_monthly", "basePlanId": "monthly",   "period": "P1M", "durationDays": 30,  "priceUsd": "9.99",  "bonusPerTask": 100, "sortOrder": 2, "badge": "الأكثر طلباً", "nameAr": "VIP PRO شهري",    "nameEn": "VIP PRO Monthly",
+      "offer": { "offerId": "intro-50", "type": "intro_discount", "duration": "P1M", "relativeDiscount": 0.5 } },
+    { "productId": "vip_quarterly",   "basePlanId": "quarterly", "period": "P3M", "durationDays": 90,  "priceUsd": "12.99", "bonusPerTask": 50,  "sortOrder": 3, "badge": "وفّر 13%",    "nameAr": "VIP ثلاثة أشهر",  "nameEn": "VIP 3 months" },
+    { "productId": "vip_yearly",      "basePlanId": "yearly",    "period": "P1Y", "durationDays": 365, "priceUsd": "39.99", "bonusPerTask": 60,  "sortOrder": 4, "badge": "وفّر 33%",    "nameAr": "VIP سنوي",        "nameEn": "VIP Yearly" },
+    { "productId": "vip_pro_yearly",  "basePlanId": "yearly",    "period": "P1Y", "durationDays": 365, "priceUsd": "79.99", "bonusPerTask": 120, "sortOrder": 5, "badge": "وفّر 33%",    "nameAr": "VIP PRO سنوي",    "nameEn": "VIP PRO Yearly" }
+  ],
+  "vipBenefitsAr": ["مكافأة إضافية على كل مهمة", "أولوية ظهور الحملات", "استهداف حسب الدولة والجنس", "شارة VIP"],
+  "vipBenefitsEn": ["Extra points on every task", "Priority for your campaigns", "Country and gender targeting", "VIP badge"],
+  "retiredPointPackages": ["starter", "basic", "pro", "elite", "vip"],
+  "retiredVipPlans": ["vip_starter", "vip_pro", "vip_elite", "vip_ultimate"]
+}
