@@ -149,7 +149,7 @@ const Map<String, List<String>> kTr = <String, List<String>>{
   'استخدم لفة إضافية': ['Use an extra spin', 'Utiliser un tour supplémentaire'],
   'جاري تجهيز الإعلان...': ['Preparing the ad...', 'Préparation de la pub...'],
   'شاهد إعلان واحصل على لفة إضافية': ['Watch an ad to get an extra spin', 'Regardez une pub pour obtenir un tour supplémentaire'],
-  'نتائج العجلة واحتمالاتها تتم إدارتها من لوحة الإدارة. لا يتم عرض الأوزان أو الاحتمالات للمستخدم.': ['Wheel results and odds are managed from the admin panel. Weights and probabilities are not shown to users.', 'Les résultats et probabilités de la roue sont gérés depuis le panneau d\'administration. Les poids et probabilités ne sont pas affichés aux utilisateurs.'],
+  'نتائج العجلة واحتمالاتها تتم إدارتها من لوحة الإدارة. لا يتم عرض الأوزان أو الاحتمالات للمستخدم.': ['Wheel results and odds are managed from the admin panel and published to users in the app.', 'Les résultats et probabilités de la roue sont gérés depuis le panneau d\'administration et publiés aux utilisateurs dans l\'application.'],
   'لَف': ['SPIN', 'TOUR'],
   'الرئيسية': ['Home', 'Accueil'],
   'اكسب': ['Earn', 'Gagner'],

@@ -17,6 +17,7 @@ import '../services/rewards_repository.dart';
 import '../services/sound_service.dart';
 import '../widgets/countdown_text.dart';
 import '../widgets/prize_wheel.dart';
+import '../widgets/odds_sheet.dart';
 import '../widgets/wheel_result_dialog.dart';
 
 int _n(dynamic v) => int.tryParse('${v ?? ''}') ?? 0;
@@ -338,6 +339,8 @@ class _LuckyWheelScreenState extends ConsumerState<LuckyWheelScreen> {
                           Expanded(child: Text('الخادم وحده يختار النتيجة ويسلّم الجائزة؛ العجلة تعرض ما قرّره فقط. جوائز VIP تفعّل اشتراكاً حقيقياً بمزاياه.', style: TextStyle(color: Colors.white70, height: 1.4))),
                         ]),
                       ),
+                      const SizedBox(height: 12),
+                      const OddsButton(source: 'LUCKY'),
                       if (terms.isNotEmpty) ...[const SizedBox(height: 12), WheelTermsCard(terms: terms)],
                     ]),
                   );

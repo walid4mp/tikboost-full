@@ -27,6 +27,10 @@
  *                                    base plan, billing period and offer; lists Play products not in the catalog.
  *                                    Exit 3 on any mismatch.
  *   listing                          read-only: store listing texts (every language) and app details
+ *   listing-apply --file F [--commit]
+ *                                    sets the store listing of every language in F (title, short and full
+ *                                    description; the existing video is kept). Without --commit it is a dry run:
+ *                                    Google validates the texts inside an edit that is then deleted, nothing changes.
  *   perms                            read-only: what the service account may do (testing tracks, products,
  *                                    purchase verification, refunds). Exit 4 if something is denied.
  */
@@ -46,7 +50,11 @@ function args(argv) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a.startsWith('--')) { out[a.slice(2)] = argv[i + 1]; i += 1; } else out._.push(a);
+    if (a.startsWith('--')) {
+      const next = argv[i + 1];
+      // a bare flag (--commit, --dry-run at the end or before another option) is true
+      if (next === undefined || next.startsWith('--')) out[a.slice(2)] = true; else { out[a.slice(2)] = next; i += 1; }
+    } else out._.push(a);
   }
   return out;
 }
@@ -422,6 +430,61 @@ async function listing() {
   } finally { await deleteEdit(id); }
 }
 
+const LISTING_LIMITS = { title: 30, shortDescription: 80, fullDescription: 4000 };
+const ARABIC = /[\u0600-\u06FF]/g;
+
+/** Pure: problems of a listing file (lengths, empty texts, duplicate languages, wrong script for en-US / ar). */
+function listingProblems(file) {
+  const out = [];
+  const list = file && Array.isArray(file.listings) ? file.listings : [];
+  if (!list.length) out.push('no listings');
+  const seen = new Set();
+  for (const l of list) {
+    const lang = String((l && l.language) || '');
+    if (!lang) { out.push('a listing without language'); continue; }
+    if (seen.has(lang)) out.push(`${lang}: duplicate`);
+    seen.add(lang);
+    for (const [k, max] of Object.entries(LISTING_LIMITS)) {
+      const v = String(l[k] || '').trim();
+      if (!v) out.push(`${lang}: ${k} is empty`);
+      else if ([...v].length > max) out.push(`${lang}: ${k} has ${[...v].length} characters (max ${max})`);
+    }
+    const text = `${l.title || ''} ${l.shortDescription || ''} ${l.fullDescription || ''}`;
+    const arabicShare = (text.match(ARABIC) || []).length / Math.max(1, text.replace(/\s/g, '').length);
+    if (lang.startsWith('en') && arabicShare > 0.02) out.push(`${lang}: the text is not English (${Math.round(arabicShare * 100)}% Arabic letters)`);
+    if (lang === 'ar' && arabicShare < 0.5) out.push(`${lang}: the text is not Arabic`);
+  }
+  return out;
+}
+
+async function listingApply({ file, commit }) {
+  if (!file) throw new Error('listing-apply needs --file');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const problems = listingProblems(data);
+  if (problems.length) return { packageName: PACKAGE, ok: false, committed: false, problems };
+  const id = await newEdit();
+  let committed = false; let sentForReview = null;
+  try {
+    const before = (await call('GET', `${app}/edits/${id}/listings`)).listings || [];
+    const results = [];
+    for (const l of data.listings) {
+      const old = before.find((b) => b.language === l.language) || null;
+      const body = { language: l.language, title: l.title.trim(), shortDescription: l.shortDescription.trim(), fullDescription: l.fullDescription.trim(), ...(l.video || (old && old.video) ? { video: l.video || old.video } : {}) };
+      // eslint-disable-next-line no-await-in-loop
+      await call('PUT', `${app}/edits/${id}/listings/${encodeURIComponent(l.language)}`, { body });
+      results.push({ language: l.language, action: old ? 'UPDATE' : 'CREATE' });
+    }
+    if (commit) {
+      try { await call('POST', `${app}/edits/${id}:commit`); sentForReview = true; } catch (err) {
+        if (!/changesNotSentForReview/i.test(err.message)) throw err;
+        await call('POST', `${app}/edits/${id}:commit?changesNotSentForReview=true`); sentForReview = false;
+      }
+      committed = true;
+    }
+    return { packageName: PACKAGE, ok: true, dryRun: !commit, committed, sentForReview, listings: results };
+  } finally { if (!committed) await deleteEdit(id); }
+}
+
 const usdOf = (price) => (price && price.currencyCode === 'USD' ? `${Number(price.units || 0)}.${String(Math.round(Number(price.nanos || 0) / 1e7)).padStart(2, '0')}` : null);
 const sameUsd = (a, b) => a !== null && Number(a).toFixed(2) === Number(b).toFixed(2);
 
@@ -534,6 +597,12 @@ async function main() {
     return;
   }
   else if (cmd === 'listing') result = await listing();
+  else if (cmd === 'listing-apply') {
+    result = await listingApply({ file: a.file, commit: Boolean(a.commit) });
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exit(5);
+    return;
+  }
   else if (cmd === 'perms') {
     result = await perms();
     console.log(JSON.stringify(result, null, 2));
@@ -543,7 +612,7 @@ async function main() {
   else if (cmd === 'tracks') {
     result = { packageName: PACKAGE, tracks: (await listTracks()).map((t) => ({ track: t.track, releases: (t.releases || []).map((r) => ({ name: r.name, status: r.status, versionCodes: r.versionCodes, userFraction: r.userFraction })) })) };
   }
-  else throw new Error('usage: play.mjs next-version-code|upload|verify|tracks|products|probe|catalog-apply|catalog-verify|perms [options]');
+  else throw new Error('usage: play.mjs next-version-code|upload|verify|tracks|products|probe|catalog-apply|catalog-verify|listing|listing-apply|perms [options]');
   console.log(JSON.stringify(result, null, 2));
 }
 

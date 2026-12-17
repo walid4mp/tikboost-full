@@ -111,6 +111,10 @@ async function buildPrize(body, existing, settings) {
   d.giftText = pick('giftText') ? String(pick('giftText')).trim().slice(0, 200) : null;
   d.description = pick('description') ? String(pick('description')).trim().slice(0, 300) : null;
   if (type === 'CUSTOM' && !d.giftText && !d.description) throw new AppError('اكتب وصف الهدية المخصصة.', 400, 'PRIZE_GIFT');
+  if (type === 'CUSTOM') {
+    const term = E.cashLikePrizeTerm(pick('label'), d.giftText, d.description);
+    if (term) throw new AppError(`الهدية المخصصة يجب أن تكون ميزة داخل التطبيق فقط؛ لا يُسمح بجوائز نقدية أو بطاقات هدايا أو عملات (${term}).`, 400, 'PRIZE_CASH_NOT_ALLOWED');
+  }
   const icon = pick('icon') ? String(pick('icon')).trim() : '';
   d.icon = icon ? icon.slice(0, 8) : null;
   const img = pick('imageUrl') ? String(pick('imageUrl')).trim() : '';

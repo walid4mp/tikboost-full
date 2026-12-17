@@ -572,11 +572,18 @@ const updateWheelPrize = asyncHandler(async (req, res) => {
   if (req.body.type !== undefined) { const t = String(req.body.type).toUpperCase(); if (!['POINTS', 'GIFT', 'NOTHING'].includes(t)) throw new AppError('نوع الجائزة غير صالح.', 400); data.type = t; }
   if (req.body.giftText !== undefined) data.giftText = String(req.body.giftText || '').trim().slice(0, 200) || null;
   if (data.weight !== undefined && !(data.weight >= 0 && data.weight <= 100000)) throw new AppError('الوزن غير صالح.', 400);
+  assertInAppGift(data.giftText, data.type === 'GIFT' ? data.label : null);
 
   const prize = await prisma.wheelPrize.update({ where: { id: req.params.id }, data });
   await logAdmin(req.user, 'WHEEL_PRIZE_UPDATE', prize.id, { data });
   res.json({ success: true, prize: { ...prize, points: prize.points.toString() } });
 });
+
+/** v1.10: a gift on the wheel must be an in-app benefit (never cash, a gift card or crypto). */
+function assertInAppGift(...texts) {
+  const term = require('../services/wheelEngine').cashLikePrizeTerm(...texts);
+  if (term) throw new AppError(`الهدية يجب أن تكون ميزة داخل التطبيق فقط؛ لا يُسمح بجوائز نقدية أو بطاقات هدايا أو عملات (${term}).`, 400, 'PRIZE_CASH_NOT_ALLOWED');
+}
 
 const createWheelPrize = asyncHandler(async (req, res) => {
   const label = String(req.body.label || '').trim();
@@ -588,6 +595,7 @@ const createWheelPrize = asyncHandler(async (req, res) => {
   const last = await prisma.wheelPrize.findFirst({ orderBy: { sortOrder: 'desc' } });
   const type = ['POINTS', 'GIFT', 'NOTHING'].includes(String(req.body.type || '').toUpperCase()) ? String(req.body.type).toUpperCase() : 'POINTS';
   const giftText = String(req.body.giftText || '').trim().slice(0, 200) || null;
+  assertInAppGift(giftText, type === 'GIFT' ? label : null);
   const prize = await prisma.wheelPrize.create({ data: { label, points, weight, color, type, giftText, isActive: req.body.isActive !== false, sortOrder: (last?.sortOrder ?? 0) + 1 } });
   await logAdmin(req.user, 'WHEEL_PRIZE_CREATE', prize.id, { label });
   res.json({ success: true, prize: { ...prize, points: prize.points.toString() } });

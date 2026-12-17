@@ -10,6 +10,7 @@ import '../i18n/tr_text.dart';
 import '../providers/auth_provider.dart';
 import '../services/rewards_repository.dart';
 import '../services/sound_service.dart';
+import '../widgets/odds_sheet.dart';
 
 /// Levels + missions hub: XP progress, level ladder with rewards, daily login,
 /// daily chest, daily / weekly missions and achievements.
@@ -266,6 +267,7 @@ class _MissionsScreenState extends ConsumerState<MissionsScreen> {
             onTap: () => _run('chest', RewardsRepository.instance.openChest),
           )),
         ]),
+        Align(alignment: AlignmentDirectional.centerEnd, child: TextButton.icon(onPressed: () => showOddsSheet(context, 'CHEST'), icon: const Icon(Icons.percent_rounded, size: 16), label: const Text('احتمالات الصندوق'))),
         const SizedBox(height: 18),
         Text(tr('المستوى'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
         const SizedBox(height: 10),

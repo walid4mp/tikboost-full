@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'play.mjs');
 
 function fakePlay({ draftOnly = false, manualReview = false } = {}) {
-  const state = { tracks: [{ track: 'internal', releases: [{ status: draftOnly ? 'draft' : 'completed', versionCodes: ['15'] }] }, { track: 'alpha', releases: [] }], edits: {}, commits: 0 };
+  const state = { tracks: [{ track: 'internal', releases: [{ status: draftOnly ? 'draft' : 'completed', versionCodes: ['15'] }] }, { track: 'alpha', releases: [] }], listings: [{ language: 'en-US', title: 'TIKBOZ', shortDescription: 'قديم', fullDescription: 'نص عربي قديم', video: 'https://youtube.com/v' }], edits: {}, commits: 0 };
   let n = 0;
   const server = http.createServer((req, res) => {
     let body = '';
@@ -22,23 +22,29 @@ function fakePlay({ draftOnly = false, manualReview = false } = {}) {
       const u = new URL(req.url, 'http://x');
       if (u.pathname === '/token') return send(200, { access_token: 'tok', expires_in: 3600 });
       if (req.headers.authorization !== 'Bearer tok') return send(401, { error: { message: 'no auth' } });
-      const m = u.pathname.match(/applications\/([^/]+)\/edits(?:\/([^/:]+))?(?::commit)?(?:\/(tracks|bundles)(?:\/([^/]+))?)?$/);
+      const m = u.pathname.match(/applications\/([^/]+)\/edits(?:\/([^/:]+))?(?::commit)?(?:\/(tracks|bundles|listings)(?:\/([^/]+))?)?$/);
       if (!m) return send(404, { error: { message: `unknown ${u.pathname}` } });
       const [, , editId, kind, trackName] = m;
-      if (req.method === 'POST' && !editId) { n += 1; state.edits[n] = { tracks: JSON.parse(JSON.stringify(state.tracks)) }; return send(200, { id: String(n) }); }
+      if (req.method === 'POST' && !editId) { n += 1; state.edits[n] = { tracks: JSON.parse(JSON.stringify(state.tracks)), listings: JSON.parse(JSON.stringify(state.listings)) }; return send(200, { id: String(n) }); }
       const edit = state.edits[editId];
       if (!edit) return send(404, { error: { message: 'edit gone' } });
       if (req.method === 'DELETE') { delete state.edits[editId]; return send(204, {}); }
       if (u.pathname.endsWith(':commit')) {
         if (manualReview && u.searchParams.get('changesNotSentForReview') !== 'true') return send(400, { error: { message: 'Changes cannot be sent for review automatically. Please set the query parameter changesNotSentForReview to true.' } });
         if (draftOnly && edit.tracks.some((t) => (t.releases || []).some((r) => r.status !== 'draft'))) return send(400, { error: { message: 'Only releases with status draft may be created on draft app.' } });
-        state.tracks = edit.tracks; state.commits += 1; delete state.edits[editId]; return send(200, { id: editId });
+        state.tracks = edit.tracks; state.listings = edit.listings; state.commits += 1; delete state.edits[editId]; return send(200, { id: editId });
       }
       if (kind === 'bundles') { assert.ok(body.length > 0); return send(200, { versionCode: 17, sha256: 'abc' }); }
       if (kind === 'tracks' && req.method === 'GET') return send(200, { tracks: edit.tracks });
       if (kind === 'tracks' && req.method === 'PUT') {
         const t = JSON.parse(body); const i = edit.tracks.findIndex((x) => x.track === trackName);
         if (i >= 0) edit.tracks[i] = t; else edit.tracks.push(t); return send(200, t);
+      }
+      if (kind === 'listings' && req.method === 'GET') return send(200, { listings: edit.listings });
+      if (kind === 'listings' && req.method === 'PUT') {
+        const l = JSON.parse(body); const lang = decodeURIComponent(trackName); assert.equal(l.language, lang);
+        const i = edit.listings.findIndex((x) => x.language === lang);
+        if (i >= 0) edit.listings[i] = l; else edit.listings.push(l); return send(200, l);
       }
       return send(400, { error: { message: 'unexpected' } });
     });
@@ -243,4 +249,34 @@ test('perms: allowed and denied calls of the service account are told apart', as
     assert.equal(by['verify a subscription'], 'ALLOWED');
     assert.equal(by['read refunds (voided purchases)'], 'DENIED');
   } finally { server.close(); }
+});
+
+const listingFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'listing.json');
+
+test('listing-apply: dry run validates in an edit and changes nothing; --commit writes en-US (English) and ar, keeping the video', () => withServer({}, async (root, state) => {
+  const dry = await run(root, ['listing-apply', '--file', listingFile]);
+  assert.equal(dry.code, 0, dry.stderr);
+  assert.equal(dry.out.dryRun, true); assert.equal(dry.out.committed, false);
+  assert.deepEqual(dry.out.listings, [{ language: 'en-US', action: 'UPDATE' }, { language: 'ar', action: 'CREATE' }]);
+  assert.equal(state.commits, 0); assert.equal(state.listings[0].shortDescription, 'قديم'); assert.deepEqual(Object.keys(state.edits), [], 'the dry-run edit was deleted');
+  const real = await run(root, ['listing-apply', '--file', listingFile, '--commit']);
+  assert.equal(real.code, 0, real.stderr);
+  assert.equal(real.out.committed, true); assert.equal(state.commits, 1);
+  const en = state.listings.find((l) => l.language === 'en-US'); const ar = state.listings.find((l) => l.language === 'ar');
+  assert.ok(!/[\u0600-\u06FF]/.test(en.title + en.shortDescription + en.fullDescription), 'en-US is English');
+  assert.match(ar.fullDescription, /TIKBOZ تطبيق مستقل/);
+  assert.equal(en.video, 'https://youtube.com/v', 'the existing video is kept');
+}));
+
+test('listing-apply refuses Arabic text under en-US and texts over the Play limits, before any API call', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'listing-'));
+  const bad = path.join(dir, 'bad.json');
+  fs.writeFileSync(bad, JSON.stringify({ listings: [
+    { language: 'en-US', title: 'TIKBOZ', shortDescription: 'TIKBOZ – المتابعون والإعجابات والمشاهدات والتعليقات على TikTok.', fullDescription: 'مرحباً بك في TIKBOZ!' },
+    { language: 'ar', title: 'x'.repeat(31), shortDescription: 'قصير', fullDescription: 'نص' },
+  ] }));
+  const r = await run('http://127.0.0.1:9', ['listing-apply', '--file', bad, '--commit']);
+  assert.equal(r.code, 5);
+  assert.ok(r.out.problems.some((p) => /en-US: the text is not English/.test(p)), JSON.stringify(r.out));
+  assert.ok(r.out.problems.some((p) => /ar: title has 31 characters/.test(p)));
 });

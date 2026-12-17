@@ -167,7 +167,7 @@ describe('admin panel — Wheel Management v1.7 (real browser, real controllers)
     await M(page).locator('[data-chip="vipDays-30"]').click(); assert.equal(await M(page).locator('[name=vipDays]').inputValue(), '30');
     await M(page).locator('[name=existingVipPolicy]').selectOption('CONVERT_TO_POINTS'); assert.equal(await vis('fallbackPoints'), true);
     await page.click('.wmodal [data-act=submit]'); await alertIn(page, /نقاط الاستبدال/);
-    await M(page).locator('[name=fallbackPoints]').fill('300'); await M(page).locator('[name=vipPlanKey]').selectOption('vip_pro');
+    await M(page).locator('[name=fallbackPoints]').fill('300'); await M(page).locator('[name=vipPlanKey]').selectOption('vip_pro_monthly');
     await M(page).locator('[name=stockTotal]').fill('10'); await M(page).locator('[name=maxWinners]').fill('10'); await M(page).locator('[name=maxWinsPerUser]').fill('1');
     await M(page).locator('[name=imageUrl]').fill('http://insecure.example/x.png');
     await page.click('.wmodal [data-act=submit]'); await alertIn(page, /https/);
@@ -177,7 +177,7 @@ describe('admin panel — Wheel Management v1.7 (real browser, real controllers)
     assert.equal(await M(page).count(), 0, 'the dialog closes once the server accepted it');
     let row = real.rows('wheelPrize').find((p) => p.label === 'VIP 30 يوماً');
     assert.deepEqual({ type: row.type, d: row.vipDays, plan: row.vipPlanKey, pol: row.existingVipPolicy, fb: String(row.fallbackPoints), st: row.stockTotal, mw: row.maxWinners, mpu: row.maxWinsPerUser, w: row.weight, img: row.imageUrl, pts: String(row.points) },
-      { type: 'VIP_DAYS', d: 30, plan: 'vip_pro', pol: 'CONVERT_TO_POINTS', fb: '300', st: 10, mw: 10, mpu: 1, w: 0, img: 'https://cdn.example.test/vip.png', pts: '0' });
+      { type: 'VIP_DAYS', d: 30, plan: 'vip_pro_monthly', pol: 'CONVERT_TO_POINTS', fb: '300', st: 10, mw: 10, mpu: 1, w: 0, img: 'https://cdn.example.test/vip.png', pts: '0' });
     await rowCount(page, '[data-prizes="main"] .wprize-table tbody tr', 6);
     const newRow = page.locator('[data-prizes="main"] .wprize-table tbody tr[data-id="' + row.id + '"]');
     assert.match(await newRow.innerText(), /احتمالها 0%[\s\S]*فاز بها 0/, 'a 0 % prize is shown as not winnable');
@@ -199,15 +199,15 @@ describe('admin panel — Wheel Management v1.7 (real browser, real controllers)
     assert.equal(real.rows('wheelPrize').find((p) => p.id === row.id).discountPct, 40);
     // ---- a custom gift needs its description; targeting an unknown user is refused BY THE SERVER, inside the dialog
     await addBtn.click(); await M(page).waitFor();
-    await M(page).locator('[name=label]').fill('سماعات'); await M(page).locator('[name=type]').selectOption('CUSTOM');
+    await M(page).locator('[name=label]').fill('شارة ذهبية'); await M(page).locator('[name=type]').selectOption('CUSTOM');
     await page.click('.wmodal [data-act=submit]'); await alertIn(page, /وصف الهدية/);
-    await M(page).locator('[name=giftText]').fill('سماعات لاسلكية'); await M(page).locator('[name=audience]').selectOption('SELECTED');
+    await M(page).locator('[name=giftText]').fill('شارة ذهبية داخل التطبيق'); await M(page).locator('[name=audience]').selectOption('SELECTED');
     await M(page).locator('[name=targetUsers]').fill(F.users[4].email + '\nnobody@example.test');
     await page.click('.wmodal [data-act=submit]'); await alertIn(page, /مستخدمون غير موجودين: nobody@example\.test/);
-    assert.equal(await M(page).locator('[name=giftText]').inputValue(), 'سماعات لاسلكية', 'nothing typed is lost after a refusal');
+    assert.equal(await M(page).locator('[name=giftText]').inputValue(), 'شارة ذهبية داخل التطبيق', 'nothing typed is lost after a refusal');
     await M(page).locator('[name=targetUsers]').fill(F.users[4].email);
     t = await toastAfter(page, () => page.click('.wmodal [data-act=submit]')); assert.equal(t.kind, 'success');
-    row = real.rows('wheelPrize').find((p) => p.label === 'سماعات'); assert.deepEqual([row.type, row.giftText, row.audience, row.targetUserIds], ['CUSTOM', 'سماعات لاسلكية', 'SELECTED', [F.users[4].id]]);
+    row = real.rows('wheelPrize').find((p) => p.label === 'شارة ذهبية'); assert.deepEqual([row.type, row.giftText, row.audience, row.targetUserIds], ['CUSTOM', 'شارة ذهبية داخل التطبيق', 'SELECTED', [F.users[4].id]]);
     // ---- toggle: the 70 % prize off -> the server shows the real (proportional) chances and the banner explains it
     const pts = page.locator('[data-prizes="main"] tr[data-id="' + F.prizes.pts.id + '"]');
     t = await toastAfter(page, () => pts.locator('[data-act=toggle]').click()); assert.equal(t.kind, 'success');

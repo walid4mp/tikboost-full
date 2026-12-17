@@ -21,6 +21,7 @@ const ALWAYS_OPEN = [
   /^\/api\/config\/client(?:\/|$)/,
   /^\/api\/auth\/(?:login|refresh|logout|me)(?:\/|$)/,
   /^\/health(?:\/|$)/,
+  /^\/api\/odds(?:\/|$)/, // v1.10: the published odds stay readable
   /^\/api\/payments\/[^/]+\/webhook(?:\/|$)/, // provider notifications must never be lost
 ];
 

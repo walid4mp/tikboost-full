@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/local_notification_service.dart';
 import '../services/rewards_repository.dart';
 import '../services/sound_service.dart';
+import '../widgets/odds_sheet.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -341,7 +342,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               const SizedBox(width: 10),
               Expanded(child: OutlinedButton.icon(onPressed: chest['available'] == true && !busy ? () async { await SoundService.instance.playTap(); await _openChest(); } : null, icon: const Icon(Icons.card_giftcard_rounded), label: const Text('الصندوق'))),
             ]),
-            const SizedBox(height: 10),
+            Align(alignment: AlignmentDirectional.centerEnd, child: TextButton.icon(key: const Key('chestOdds'), onPressed: () => showOddsSheet(context, 'CHEST'), icon: const Icon(Icons.percent_rounded, size: 16), label: const Text('احتمالات الصندوق'))),
+            const SizedBox(height: 4),
             SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () async { await SoundService.instance.playTap(); context.push('/wheel'); }, icon: const Icon(Icons.casino_rounded, color: AppColors.red), label: Text('عجلة TIKBOZ • ${wheel['dailyRemaining'] ?? 0} لفة متبقية'))),
             const SizedBox(height: 10),
             SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () async { await SoundService.instance.playTap(); context.push('/missions'); }, icon: const Icon(Icons.emoji_events_rounded, color: Colors.amber), label: const Text('المستويات والمهام'))),

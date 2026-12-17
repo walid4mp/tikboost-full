@@ -135,6 +135,7 @@ function prizeInput(b, partial) {
   if (b.color !== undefined) { if (!/^#[0-9a-fA-F]{6}$/.test(String(b.color))) throw new AppError('اللون غير صالح.', 400); d.color = String(b.color); }
   if (b.isActive !== undefined) d.isActive = !!b.isActive;
   if (b.sortOrder !== undefined) d.sortOrder = Math.floor(Number(b.sortOrder)) || 0;
+  { const term = E.cashLikePrizeTerm(d.giftText, d.type === 'GIFT' ? d.label : null); if (term) throw new AppError(`الهدية يجب أن تكون ميزة داخل التطبيق فقط؛ لا يُسمح بجوائز نقدية أو بطاقات هدايا أو عملات (${term}).`, 400, 'PRIZE_CASH_NOT_ALLOWED'); }
   return d;
 }
 

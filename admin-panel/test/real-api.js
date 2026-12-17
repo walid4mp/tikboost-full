@@ -95,7 +95,7 @@ async function seed() {
   P.pts = await mkPrize('LUCKY', { label: '50 نقطة', type: 'POINTS', points: 50n, color: '#ff3b5c', sortOrder: 1 });
   P.vip = await mkPrize('LUCKY', { label: 'VIP 7 أيام', type: 'VIP_DAYS', vipDays: 7, existingVipPolicy: 'ADD_TO_END', color: '#f5b300', sortOrder: 2, isOffer: true, icon: '👑' });
   P.disc = await mkPrize('LUCKY', { label: 'خصم 20% على VIP', type: 'VIP_DISCOUNT', discountPct: 20, rewardValidDays: 30, color: '#2d7bff', sortOrder: 3, isOffer: true });
-  P.gift = await mkPrize('LUCKY', { label: 'قسيمة متجر', type: 'CUSTOM', giftText: 'قسيمة 5$', color: '#22c55e', sortOrder: 4 });
+  P.gift = await mkPrize('LUCKY', { label: 'إطار ذهبي', type: 'CUSTOM', giftText: 'إطار ذهبي لصورة الملف داخل التطبيق', color: '#22c55e', sortOrder: 4 });
   P.none = await mkPrize('LUCKY', { label: 'حظ أوفر', type: 'NOTHING', color: '#555555', sortOrder: 5 });
   const spinLucky = async (from, to) => { for (let i = from; i <= to; i += 1) await lucky.spin(F.users[i - 1].id, { requestId: rid(), features: V2 }); }; // eslint-disable-line no-await-in-loop
   await only('LUCKY', P.pts); await spinLucky(1, 20);   // 20 × 50 points

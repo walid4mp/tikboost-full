@@ -373,7 +373,7 @@ async function notifyReward(reward) {
       if (reward.status === 'CONVERTED') { title = '🎁 جائزتك تحوّلت إلى نقاط'; body = `أُضيفت ${reward.points} نقطة إلى رصيدك.`; }
       else { title = '👑 مبروك! تم تفعيل VIP'; body = `${reward.label} — نشط حتى ${reward.vipUntilAfter ? new Date(reward.vipUntilAfter).toISOString().slice(0, 10) : ''}`; }
     } else if (t === 'VIP_DISCOUNT') { title = '🏷️ ربحت خصماً على VIP'; body = `خصم ${reward.discountPct}% صالح حتى ${reward.expiresAt ? new Date(reward.expiresAt).toISOString().slice(0, 10) : ''}. تجده في «جوائزي».`; }
-    else if (t === 'CUSTOM') { title = '🎁 ربحت هدية'; body = `${reward.label} — سيتواصل معك فريق TIKBOZ لتسليمها.`; }
+    else if (t === 'CUSTOM') { title = '🎁 ربحت هدية'; body = `${reward.label} — سيفعّلها فريق TIKBOZ في حسابك داخل التطبيق. تجدها في «جوائزي».`; }
     else { title = '🎉 مبروك!'; body = `ربحت ${reward.points} نقطة من ${WHEELS[reward.wheel] ? WHEELS[reward.wheel].label : 'العجلة'}.`; }
     await notify(reward.userId, title, body, 'reward', { event: 'WHEEL_REWARD', rewardId: reward.id, wheel: reward.wheel, type: t });
   } catch (e) { console.warn('[wheel] reward notification failed:', e.message); }

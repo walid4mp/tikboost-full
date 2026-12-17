@@ -61,6 +61,7 @@ app.use('/admin', express.static(path.join(__dirname, '..', '..', 'admin-panel')
 const invite = require('./controllers/invite.controller');
 app.get('/', invite.root);
 app.get('/invite/:code', invite.landing);
+app.get('/odds', require('./controllers/odds.controller').page); // v1.10: public prize odds page
 app.get('/health', (_req, res) => res.json({ ok: true, app: env.APP_NAME, ts: Date.now() }));
 
 app.use('/api', require('./routes/public.routes'));

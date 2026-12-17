@@ -384,6 +384,24 @@ function validateOdds(items, activeIds) {
   return seen;
 }
 
+/**
+ * v1.10: a custom prize must be an in-app benefit (Google Play: no cash / money-equivalent prizes on a chance-based
+ * reward of this app, and the app's declarations say so). Returns the matched term when the text looks like cash, a
+ * gift card, crypto or a bank transfer, else null. Deliberately narrow: it never blocks ordinary in-app wording.
+ */
+const CASH_LIKE = [
+  /\b(cash|money|usd|eur|usdt|btc|bitcoin|crypto|paypal|payoneer|binance|bank|iban|western\s*union|gift\s*card|google\s*play\s*card|itunes|amazon\s*card|voucher)\b/i,
+  /[$€£]\s*\d|\d\s*[$€£]/,
+  /(^|[\s،,.(])(نقدا|نقداً|نقدي|نقدية|نقود|كاش|مال|أموال|اموال|دولار|دولارات|يورو|درهم|دراهم|ريال|دينار|جنيه|بنك|بنكي|حوالة|بايبال|بينانس|عملة رقمية|عملات رقمية|بطاقة هدايا|بطاقة هدية|بطاقة جوجل بلاي|بطاقة شحن|رصيد هاتف|رصيد الهاتف)(?=$|[\s،,.)!؟?])/,
+];
+function cashLikePrizeTerm(...texts) {
+  for (const t of texts) {
+    const s = String(t || '');
+    for (const re of CASH_LIKE) { const m = s.match(re); if (m) return (m[2] || m[1] || m[0]).trim(); }
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------------ referral participation levels */
 
 /** Admin rules: N qualified referrals => M participations, levels in a cycle, optional repeat. */
@@ -453,4 +471,5 @@ module.exports = {
   PRIZE_TYPES, LEGACY_TYPES, VIP_POLICIES, AUDIENCES, POINT_TYPES, VIP_TYPES,
   prizeType, prizeUnavailableReason, pctToBasisPoints, validateOdds,
   normalizeParticipation, participationChanged, referralConversions, positiveWeight,
+  cashLikePrizeTerm,
 };

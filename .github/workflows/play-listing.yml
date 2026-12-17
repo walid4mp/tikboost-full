@@ -1,0 +1,44 @@
+name: Google Play - store listing (dry run by default)
+
+# Sets the store listing texts of com.whsto.tikboz from tools/play/listing.json (en-US in English, ar in Arabic).
+# Manual only. With commit=false (the default) Google validates the texts inside an edit that is then deleted:
+# nothing changes in Play Console. With commit=true the listing is saved; it changes no release, no track and no
+# product, and it never touches production releases.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Save the listing in Play Console (false = dry run, nothing changes)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-edits
+  cancel-in-progress: false
+
+jobs:
+  listing:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_PACKAGE_NAME: com.whsto.tikboz
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Play API client (offline test)
+        run: node --test tools/play/play.test.mjs
+      - name: Listing before
+        run: node tools/play/play.mjs listing
+      - name: Apply listing
+        run: |
+          extra=""
+          if [ "${{ inputs.commit }}" = "true" ]; then extra="--commit"; fi
+          node tools/play/play.mjs listing-apply --file tools/play/listing.json $extra
+      - name: Listing after
+        run: node tools/play/play.mjs listing

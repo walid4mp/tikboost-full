@@ -15,6 +15,7 @@ import '../services/request_id.dart';
 import '../services/sound_service.dart';
 import '../widgets/countdown_text.dart';
 import '../widgets/prize_wheel.dart';
+import '../widgets/odds_sheet.dart';
 import '../widgets/wheel_result_dialog.dart';
 
 int _n(dynamic v) => int.tryParse('${v ?? ''}') ?? 0;
@@ -371,7 +372,7 @@ class _ReferralWheelScreenState extends ConsumerState<ReferralWheelScreen> {
           const SizedBox(height: 16),
           // ---- how participations are earned (admin rules)
           _LevelsCard(part: part),
-          // ---- prizes (v1.8: never any odds on the user side — they stay on the server and in the admin panel)
+          // ---- prizes (v1.10: the odds are in the «الاحتمالات» sheet below)
           if (prizes.isNotEmpty) ...[
             const SizedBox(height: 12),
             Card(
@@ -393,6 +394,9 @@ class _ReferralWheelScreenState extends ConsumerState<ReferralWheelScreen> {
               ),
             ),
           ],
+          // ---- v1.10: the published odds (computed on the server from the prizes it draws from)
+          const SizedBox(height: 12),
+          const OddsButton(source: 'REFERRAL'),
           // ---- the published fair-draw rules (written by the team)
           if ('${cfg['terms'] ?? ''}'.trim().isNotEmpty) ...[
             const SizedBox(height: 12),

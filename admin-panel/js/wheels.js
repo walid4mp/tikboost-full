@@ -206,7 +206,7 @@
       only('VIP_DISCOUNT', h('div', { class: 'grid-3 wgr' }, h('label', { class: 'wfld' }, h('span', { text: 'نسبة الخصم %' }), discount, chips(discount, [10, 20, 30, 50], '%')))),
       only('VIP_DISCOUNT CUSTOM', h('div', { class: 'grid-3 wgr' }, fld('صلاحية الجائزة بعد الفوز (أيام)', inp('rewardValidDays', 'number', d.rewardValidDays, { min: '1', max: '365', step: '1' }), 'فارغ = 30 يوماً للخصم، وبلا انتهاء للهدية'))),
       only('VIP_DISCOUNT', hint('في نسخة Google Play يُستخدم الخصم عبر منتج Play مخفّض تربطه بالباقة من «إدارة VIP» (منتجات Play المخفّضة)؛ وفي الويب يُطبَّق على طلب الاشتراك ويُستهلك مرة واحدة عند اعتماده.')),
-      only('CUSTOM', h('div', { class: 'grid-3 wgr' }, fld('وصف الهدية (يراه الفائز)', inp('giftText', 'text', d.giftText, { maxlength: '200' }), 'تُسلَّم يدوياً: تظهر في «الفائزون» بحالة «بانتظار التسليم» حتى تؤكد تسليمها'))),
+      only('CUSTOM', h('div', { class: 'grid-3 wgr' }, fld('وصف الهدية (يراه الفائز)', inp('giftText', 'text', d.giftText, { maxlength: '200' }), 'ميزة داخل التطبيق فقط (لا نقود، لا بطاقات هدايا، لا عملات — سياسة Google Play). تظهر في «الفائزون» بحالة «بانتظار التسليم» حتى تؤكد تفعيلها'))),
       only('NOTHING', hint('خانة «حظ أوفر»: تظهر على العجلة ولا تمنح شيئاً.')),
       h('h4', { text: 'المظهر' }),
       h('div', { class: 'grid-3 wgr' },
