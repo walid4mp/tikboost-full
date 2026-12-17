@@ -21,17 +21,17 @@ const METHOD = {
   ar: [
     'تُحدَّد الجائزة على خادم TIKBOZ فقط بسحب عشوائي آمن (crypto.randomInt) مرجَّح بالنسب المعروضة هنا، ولا يستطيع التطبيق أو المستخدم التأثير فيه.',
     'نسبة كل جائزة = وزنها ÷ مجموع أوزان الجوائز المتاحة لك لحظة الدوران. عند نفاد جائزة محدودة الكمية تخرج من السحب وتتوزع نسبتها على الباقي بالتناسب.',
-    'بعض الجوائز مخصّصة لمشتركي VIP أو لغير المشتركين، لذلك يوجد جدولان. الاشتراك في VIP لا يمنح محاولات دوران ولا يرفع نسبة أي جائزة موجودة؛ كل ما يغيّره هو قائمة الجوائز المتاحة.',
+    'بعض الجوائز مخصّصة لأعضاء VIP أو لغيرهم، لذلك يوجد جدولان. عضوية VIP لا تمنح محاولات دوران ولا ترفع نسبة أي جائزة موجودة؛ كل ما تغيّره هو قائمة الجوائز المتاحة.',
     'لا يمكن شراء محاولات الدوران. المحاولات تأتي من: المحاولة اليومية المجانية، مشاهدة إعلان مكافأة، الصندوق اليومي، دعوة الأصدقاء (عجلة الإحالات)، أو منحة من فريق TIKBOZ.',
-    'كل الجوائز مزايا داخل التطبيق فقط (نقاط، أيام VIP، خصم VIP، مزايا داخلية). لا توجد جوائز نقدية ولا يمكن تحويل النقاط إلى مال أو سحبها.',
+    'كل الجوائز مزايا داخل التطبيق فقط (نقاط، أيام VIP مجانية، مزايا داخلية). لا توجد جوائز نقدية ولا يمكن تحويل النقاط إلى مال أو سحبها. التطبيق مجاني ولا توجد فيه أي مشتريات.',
     'تُسجَّل كل نتيجة في سجل غير قابل للتعديل مع بيانات السحب، ويمكن مراجعتها.',
   ],
   en: [
     'The prize is decided only on the TIKBOZ server by a secure random draw (crypto.randomInt) weighted by the odds shown here; neither the app nor the user can influence it.',
     'Chance of a prize = its weight ÷ the total weight of the prizes available to you when you spin. When a limited prize runs out it leaves the draw and its share is spread proportionally over the others.',
-    'Some prizes are only for VIP subscribers or only for non-subscribers, so there are two tables. A VIP subscription gives no spins and does not raise the chance of any existing prize; it only changes which prizes are available.',
+    'Some prizes are only for VIP members or only for non-members, so there are two tables. VIP membership gives no spins and does not raise the chance of any existing prize; it only changes which prizes are available.',
     'Spins cannot be bought. Spins come from the free daily spin, watching a rewarded ad, the daily chest, inviting friends (referral wheel) or a grant from the TIKBOZ team.',
-    'All prizes are in-app benefits only (points, VIP days, a VIP discount, in-app perks). There are no cash prizes and points cannot be converted to money or withdrawn.',
+    'All prizes are in-app benefits only (points, free VIP days, in-app perks). There are no cash prizes and points cannot be converted to money or withdrawn. The app is free and has no purchases.',
     'Every result is stored in a log that cannot be edited, together with the draw data, so it can be checked.',
   ],
 };
