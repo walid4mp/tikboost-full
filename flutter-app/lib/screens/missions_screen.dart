@@ -310,7 +310,7 @@ class _MissionsScreenState extends ConsumerState<MissionsScreen> {
           padding: const EdgeInsets.all(13),
           decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.border)),
           child: Text(
-            'XP: ${tr('مهام')} +${rules['taskRewardXp'] ?? 8} • ${tr('حملة')} +${rules['campaignCreateXp'] ?? 12} • ${tr('شراء')} +${rules['purchaseXp'] ?? 25} • ${tr('الإحالات')} +${rules['referralXp'] ?? 30}',
+            'XP: ${tr('مهام')} +${rules['taskRewardXp'] ?? 8} • ${tr('حملة')} +${rules['campaignCreateXp'] ?? 12} • ${tr('الإحالات')} +${rules['referralXp'] ?? 30}',
             style: const TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.5),
           ),
         ),

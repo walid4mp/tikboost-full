@@ -1,4 +1,3 @@
-import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart' hide Text;
@@ -50,14 +49,13 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
       );
     }
     return DefaultTabController(
-      length: 7,
+      length: 6,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('لوحة الإدارة'),
           bottom: TabBar(isScrollable: true, tabAlignment: TabAlignment.start, tabs: [
             Tab(text: tr('الإحصائيات')),
             Tab(text: tr('المستخدمون')),
-            Tab(text: tr('المدفوعات')),
             Tab(text: tr('عجلة الحظ')),
             Tab(text: tr('إشعار جماعي')),
             Tab(text: tr('الإعدادات')),
@@ -67,7 +65,6 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
         body: TabBarView(children: [
           _StatsTab(host: this),
           _UsersTab(host: this),
-          _PaymentsTab(host: this),
           _WheelTab(host: this),
           _BroadcastTab(host: this),
           _SettingsTab(host: this),
@@ -181,10 +178,8 @@ class _StatsTabState extends State<_StatsTab> with AutomaticKeepAliveClientMixin
     if (loading) return const Center(child: CircularProgressIndicator());
     if (error != null || stats == null) return _err(error ?? '', _load);
     final s = stats!;
-    final p = Map<String, dynamic>.from(s['purchases'] ?? const {});
     final a = Map<String, dynamic>.from(s['activeUsers'] ?? const {});
     final pts = Map<String, dynamic>.from(s['points'] ?? const {});
-    final revenue = ((int.tryParse('${s['revenueCents'] ?? 0}') ?? 0) / 100).toStringAsFixed(2);
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.all(14), children: [
@@ -197,12 +192,10 @@ class _StatsTabState extends State<_StatsTab> with AutomaticKeepAliveClientMixin
             _tile(tr('مستخدمون جدد'), '${s['newUsersPeriod']}', Icons.person_add_alt_1_rounded, Colors.orange),
             _tile(tr('حملات'), '${s['campaigns']}', Icons.campaign_rounded, AppColors.red),
             _tile(tr('مهام منجزة'), '${s['tasksDone']}', Icons.task_alt_rounded, AppColors.success),
-            _tile(tr('طلبات معلّقة'), '${p['pending']}', Icons.hourglass_top_rounded, AppColors.warning),
-            _tile(tr('الإيرادات'), '\$$revenue', Icons.payments_rounded, AppColors.success),
           ],
         ),
         const SizedBox(height: 12),
-        _Card(child: Text('${tr('نقاط متداولة')}: ${pts['inCirculation']}   •   ${tr('إجمالي الأرباح')}: ${pts['totalEarned']}', style: const TextStyle(color: AppColors.textMuted, height: 1.6))),
+        _Card(child: Text('${tr('نقاط متداولة')}: ${pts['inCirculation']}   •   ${tr('النقاط المكتسبة')}: ${pts['totalEarned']}', style: const TextStyle(color: AppColors.textMuted, height: 1.6))),
         if (top.isNotEmpty) ...[
           const SizedBox(height: 6),
           Text(tr('أفضل المستخدمين'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
@@ -356,126 +349,6 @@ class _UsersTabState extends State<_UsersTab> with AutomaticKeepAliveClientMixin
                           ),
                         ),
                       if (items.isEmpty) const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('لا توجد نتائج'))),
-                    ]),
-                  ),
-      ),
-    ]);
-  }
-}
-
-// ----------------------------------------------------------------- payments
-class _PaymentsTab extends StatefulWidget {
-  final _AdminScreenState host;
-  const _PaymentsTab({required this.host});
-  @override
-  State<_PaymentsTab> createState() => _PaymentsTabState();
-}
-
-class _PaymentsTabState extends State<_PaymentsTab> with AutomaticKeepAliveClientMixin {
-  String filter = 'PENDING';
-  List<dynamic> items = const [];
-  bool loading = true;
-  String? error;
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() { loading = true; error = null; });
-    try {
-      final r = await widget.host._dio.get('/admin/purchases', queryParameters: {'status': filter, 'limit': 40});
-      items = List<dynamic>.from(r.data['items'] ?? const []);
-    } catch (e) {
-      error = widget.host.errText(e);
-    }
-    if (mounted) setState(() => loading = false);
-  }
-
-  Future<void> _decide(Map p, bool approve) async {
-    String? reason;
-    if (!approve) {
-      reason = await _askText(context, tr('سبب الرفض'));
-      if (reason == null) return;
-    } else if (!await _confirm(context, tr('تأكيد'))) {
-      return;
-    }
-    try {
-      await widget.host._dio.post('/admin/purchases/${p['id']}/${approve ? 'approve' : 'reject'}', data: approve ? {} : {'reason': reason});
-      widget.host.toast(tr('تم'));
-      await _load();
-    } catch (e) {
-      widget.host.toast(widget.host.errText(e), error: true);
-    }
-  }
-
-  Future<void> _receipt(Map p) async {
-    try {
-      final r = await widget.host._dio.get('/admin/purchases/${p['id']}/receipt');
-      final data = '${r.data['receiptImageData']}';
-      final bytes = base64Decode(data.contains(',') ? data.split(',').last : data);
-      if (!mounted) return;
-      showDialog<void>(context: context, builder: (c) => Dialog(child: InteractiveViewer(child: Image.memory(bytes))));
-    } catch (e) {
-      widget.host.toast(widget.host.errText(e), error: true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return Column(children: [
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-        child: Row(children: [
-          for (final f in const [('PENDING', 'قيد المراجعة'), ('APPROVED', 'تمت الموافقة'), ('REJECTED', 'مرفوض')])
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: 8),
-              child: ChoiceChip(label: Text(f.$2), selected: filter == f.$1, onSelected: (_) { filter = f.$1; _load(); }),
-            ),
-        ]),
-      ),
-      Expanded(
-        child: loading
-            ? const Center(child: CircularProgressIndicator())
-            : error != null
-                ? _err(error!, _load)
-                : RefreshIndicator(
-                    onRefresh: _load,
-                    child: ListView(padding: const EdgeInsets.fromLTRB(14, 10, 14, 24), children: [
-                      for (final raw in items)
-                        Builder(builder: (_) {
-                          final p = Map<String, dynamic>.from(raw as Map);
-                          final user = Map<String, dynamic>.from(p['user'] ?? const {});
-                          final method = Map<String, dynamic>.from(p['paymentMethod'] is Map ? p['paymentMethod'] : const {});
-                          final price = ((int.tryParse('${p['priceCents'] ?? 0}') ?? 0) / 100).toStringAsFixed(2);
-                          return _Card(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Row(children: [
-                                Expanded(child: Text('${user['name'] ?? user['email'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w900))),
-                                Text('\$$price', style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.success)),
-                              ]),
-                              const SizedBox(height: 4),
-                              Text('${method['label'] ?? p['method'] ?? ''} • ${p['pointsGiven']} • ${p['transactionId'] ?? '-'}', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
-                              if (filter == 'PENDING') ...[
-                                const SizedBox(height: 10),
-                                Row(children: [
-                                  if (p['hasReceipt'] == true) IconButton(onPressed: () => _receipt(p), icon: const Icon(Icons.receipt_long_rounded)),
-                                  const Spacer(),
-                                  OutlinedButton(onPressed: () => _decide(p, false), child: const Text('مرفوض')),
-                                  const SizedBox(width: 8),
-                                  FilledButton(onPressed: () => _decide(p, true), child: const Text('تمت الموافقة')),
-                                ]),
-                              ],
-                            ]),
-                          );
-                        }),
-                      if (items.isEmpty) const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('لا توجد طلبات دفع حتى الآن'))),
                     ]),
                   ),
       ),
@@ -705,7 +578,7 @@ class _SettingsTabState extends State<_SettingsTab> with AutomaticKeepAliveClien
   final mAr = TextEditingController(), mEn = TextEditingController(), mFr = TextEditingController();
   // rewards
   final spins = TextEditingController(), extra = TextEditingController(), login = TextEditingController(), adPts = TextEditingController(), adLimit = TextEditingController();
-  final xpTask = TextEditingController(), xpCamp = TextEditingController(), xpBuy = TextEditingController(), xpRef = TextEditingController();
+  final xpTask = TextEditingController(), xpCamp = TextEditingController(), xpRef = TextEditingController();
   @override
   bool get wantKeepAlive => true;
 
@@ -743,7 +616,6 @@ class _SettingsTabState extends State<_SettingsTab> with AutomaticKeepAliveClien
       adLimit.text = '${rw['dailyRewardAdsLimit'] ?? 10}';
       xpTask.text = '${xp['taskRewardXp'] ?? 8}';
       xpCamp.text = '${xp['campaignCreateXp'] ?? 12}';
-      xpBuy.text = '${xp['purchaseXp'] ?? 25}';
       xpRef.text = '${xp['referralXp'] ?? 30}';
     } catch (e) {
       error = widget.host.errText(e);
@@ -765,7 +637,7 @@ class _SettingsTabState extends State<_SettingsTab> with AutomaticKeepAliveClien
       await widget.host._dio.put('/admin/settings/rewards', data: {
         'wheel': {'dailySpinsLimit': _i(spins, 3), 'maxExtraSpinsPerDay': _i(extra, 3)},
         'rewards': {'loginRewardPoints': _i(login, 100), 'pointsPerRewardedAd': _i(adPts, 50), 'dailyRewardAdsLimit': _i(adLimit, 10)},
-        'levels': {'xp': {'taskRewardXp': _i(xpTask, 8), 'campaignCreateXp': _i(xpCamp, 12), 'purchaseXp': _i(xpBuy, 25), 'referralXp': _i(xpRef, 30)}},
+        'levels': {'xp': {'taskRewardXp': _i(xpTask, 8), 'campaignCreateXp': _i(xpCamp, 12), 'referralXp': _i(xpRef, 30)}},
       });
       widget.host.toast(tr('تم الحفظ'));
     } catch (e) {
@@ -819,7 +691,6 @@ class _SettingsTabState extends State<_SettingsTab> with AutomaticKeepAliveClien
       _h('نقاط الخبرة XP'),
       _num(xpTask, 'XP لكل مهمة'),
       _num(xpCamp, 'XP لكل حملة'),
-      _num(xpBuy, 'XP لكل شراء'),
       _num(xpRef, 'XP لكل إحالة'),
       const SizedBox(height: 12),
       FilledButton.icon(onPressed: saving ? null : _save, icon: const Icon(Icons.save_rounded), label: Text(saving ? '...' : 'حفظ')),

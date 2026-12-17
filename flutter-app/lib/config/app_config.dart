@@ -46,13 +46,12 @@ class AppConfig {
 
   /// Version of THIS build. Keep equal to `version:` in pubspec.yaml (1.8.0+15): the server compares the
   /// build number to decide an optional or a forced update (GET /app/state?build=).
-  static const String appVersion = '1.8.0';
-  static const int appBuild = 15;
+  static const String appVersion = '2.0.0';
+  static const int appBuild = 19;
 
-  /// Where this build is distributed (set at build time): `play` = the Google Play build (AAB), digital goods
-  /// are sold ONLY with Google Play Billing and no other payment method is shown (Play payments policy);
-  /// `direct` = the APK of the official website, where the other lawful payment methods may be offered.
-  /// Sent to the server in X-TIKBOZ-Channel, which refuses manual purchases from the Play build.
+  /// Where this build is distributed (set at build time): `play` = the Google Play build (AAB), `direct` = the APK
+  /// of the official website. Informational only (X-TIKBOZ-Channel): since v2.0 TIKBOZ is free on every channel,
+  /// with no purchase, subscription or payment of any kind.
   static const String distributionChannel = String.fromEnvironment('DISTRIBUTION_CHANNEL', defaultValue: 'play');
   static bool get isPlayBuild => distributionChannel != 'direct';
 
@@ -90,7 +89,6 @@ class AppConfig {
   static int minCampaignQuantity = 10;
   static int maxCampaignQuantity = 100000;
 
-  static List<Map<String, dynamic>> paymentMethods = <Map<String, dynamic>>[];
   static List<Map<String, dynamic>> contactLinks = <Map<String, dynamic>>[];
   static List<Map<String, dynamic>> levelDefinitions = <Map<String, dynamic>>[];
 
@@ -128,9 +126,6 @@ class AppConfig {
 
   static int priceForCampaign(String type) => campaignPricing[type] ?? 0;
   static int rewardForCampaign(String type) => campaignRewards[type] ?? 0;
-
-  static List<Map<String, dynamic>> get enabledPaymentMethods =>
-      paymentMethods.where((item) => item['enabled'] == true).toList();
 
   static List<Map<String, dynamic>> get enabledContactLinks =>
       contactLinks.where((item) => item['enabled'] == true).toList();
@@ -182,7 +177,6 @@ class AppConfig {
     final pricing = _map(config['campaignPricing']);
     final rewardMap = _map(config['campaignRewards']);
     final campaignRules = _map(config['campaignRules']);
-    final payments = _map(config['payments']);
     final levels = _map(config['levels']);
 
     appName = _text(app['name'], appName);
@@ -232,14 +226,6 @@ class AppConfig {
     };
     minCampaignQuantity = _int(campaignRules['minQuantity'], minCampaignQuantity);
     maxCampaignQuantity = _int(campaignRules['maxQuantity'], maxCampaignQuantity);
-
-    final methods = payments['methods'];
-    if (methods is List) {
-      paymentMethods = methods
-          .whereType<Map>()
-          .map((item) => Map<String, dynamic>.from(item))
-          .toList();
-    }
 
     final links = app['contactLinks'];
     if (links is List) {

@@ -31,7 +31,6 @@ String userFriendlyApiError(Object error, {String fallback = 'حدث خطأ غي
       case 'EMAIL_UNDELIVERABLE':
       case 'EMAIL_SEND_FAILED':
       case 'EMAIL_UNAVAILABLE':
-      case 'PLAY_BILLING_ONLY':
         if (message.isNotEmpty) return message;
         break;
     }
@@ -198,7 +197,7 @@ class ApiClient {
         contentType: 'application/json',
         // X-TIKBOZ-Features: what this app can show (e-mail codes; v1.7 wheel prizes: VIP, discounts, gifts).
         // The server asks older apps to update before they spin a wheel whose prizes they cannot show.
-        // X-TIKBOZ-Channel: play | direct — the Play build never offers payments other than Google Play.
+        // X-TIKBOZ-Channel: play | direct (informational; v2.0: no payments on any channel).
         headers: const {'Content-Type': 'application/json', 'X-TIKBOZ-Features': 'email-otp,wheel-v2', 'X-TIKBOZ-Channel': AppConfig.distributionChannel},
         extra: const {'withCredentials': true},
       );

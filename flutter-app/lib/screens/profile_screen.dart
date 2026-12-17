@@ -160,7 +160,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: _statCard(
-                    title: 'إجمالي الأرباح',
+                    title: 'النقاط المكتسبة',
                     value: '${user?.totalEarned ?? 0}',
                     color: AppColors.blue,
                     icon: Icons.trending_up_rounded,
@@ -170,21 +170,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
             const SizedBox(height: 12),
             _statCard(
-              title: 'إجمالي الإنفاق',
+              title: 'النقاط المستخدمة',
               value: '${user?.totalSpent ?? 0}',
               color: AppColors.warning,
-              icon: Icons.shopping_bag_outlined,
+              icon: Icons.campaign_outlined,
             ),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.receipt_long_rounded, color: AppColors.blue),
-                title: const Text('طلبات الدفع وحالتها'),
-                subtitle: const Text('راجع طلبات الشراء، الإثباتات، والموافقة أو الرفض.'),
-                trailing: const Icon(Icons.chevron_left_rounded),
-                onTap: () { SoundService.instance.playTap(); context.push('/payments/history'); },
-              ),
-            ),
-            const SizedBox(height: 10),
             Card(
               child: ListTile(
                 leading: const Icon(Icons.emoji_events_rounded, color: Colors.amber),
@@ -514,7 +504,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       case 'REFERRAL_MILESTONE':
         return 'مكافأة مرحلة الإحالات';
       case 'PURCHASE_REFUND':
-        return 'استرجاع عملية شراء';
+        return 'تعديل رصيد سابق';
       case 'ACCOUNT_DELETED':
         return 'حذف الحساب';
       case 'TASK_REWARD':
@@ -522,7 +512,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       case 'CAMPAIGN_SPEND':
         return 'إنشاء حملة';
       case 'PURCHASE':
-        return 'شراء نقاط';
+        return 'رصيد سابق';
       case 'ADMIN_GRANT':
         return 'إضافة من الإدارة';
       case 'ADMIN_DEDUCT':

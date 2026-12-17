@@ -17,6 +17,7 @@ import 'package:tikboz/config/app_config.dart';
 import 'package:tikboz/screens/lucky_wheel_screen.dart';
 import 'package:tikboz/screens/my_rewards_screen.dart';
 import 'package:tikboz/screens/referral_wheel_screen.dart';
+import 'package:tikboz/screens/vip_screen.dart';
 import 'package:tikboz/services/api_client.dart';
 import 'package:tikboz/services/sound_service.dart';
 import 'package:tikboz/widgets/prize_wheel.dart';
@@ -118,7 +119,7 @@ void main() {
   test('the build says which channel it was made for (Play by default)', () {
     expect(AppConfig.distributionChannel, anyOf('play', 'direct'));
     expect(AppConfig.isPlayBuild, AppConfig.distributionChannel != 'direct');
-    expect(AppConfig.appBuild, 15);
+    expect(AppConfig.appBuild, 19);
   });
 
   group('wheel geometry: the wheel stops on the segment the server chose', () {
@@ -159,9 +160,10 @@ void main() {
       final v = WheelResultView.from({'reward': {'type': 'VIP_DAYS', 'status': 'CONVERTED', 'points': '300', 'vipDays': 30}});
       expect([v.title, v.headline], ['تحوّلت جائزتك إلى نقاط', '+300 نقطة']);
     });
-    test('VIP discount: a coupon to use in the shop', () {
-      final v = WheelResultView.from({'reward': {'type': 'VIP_DISCOUNT', 'status': 'ACTIVE', 'discountPct': 20, 'expiresAt': '2027-01-06T10:00:00.000Z'}});
-      expect([v.headline, v.cta, v.ctaLabel], ['خصم 20%', WheelResultAction.shop, 'استخدم الخصم']);
+    test('v2.0: an old VIP discount never sends the user to a shop (there is none)', () {
+      final v = WheelResultView.from({'reward': {'type': 'VIP_DISCOUNT', 'status': 'EXPIRED', 'discountPct': 20}});
+      expect(v.cta, anyOf(isNull, WheelResultAction.rewards, WheelResultAction.close));
+      expect(WheelResultAction.values.map((e) => e.name), isNot(contains('shop')));
     });
     test('custom gift: delivered by the team', () {
       final v = WheelResultView.from({'prize': luckyPrizes[3], 'reward': {'type': 'CUSTOM', 'status': 'PENDING', 'giftText': 'قسيمة 5\$'}});
@@ -457,10 +459,10 @@ void main() {
       final server = FakeServer({
         'GET /my-rewards': (o) => {
               'success': true,
-              'summary': {'pointsWon': '250', 'vipDaysWon': 7, 'activeCoupons': 1, 'pendingGifts': 1, 'spinsAvailable': {'lucky': 2, 'referral': 3}},
+              'summary': {'pointsWon': '250', 'vipDaysWon': 7, 'activeCoupons': 0, 'pendingGifts': 1, 'spinsAvailable': {'lucky': 2, 'referral': 3}},
               'items': [
                 {'id': 'a', 'wheel': 'LUCKY', 'type': 'VIP_DAYS', 'label': 'VIP 7 أيام', 'status': 'DELIVERED', 'vipDays': 7, 'vipUntilAfter': '2026-12-14T10:00:00.000Z', 'createdAt': '2026-12-07T10:00:00.000Z'},
-                {'id': 'b', 'wheel': 'LUCKY', 'type': 'VIP_DISCOUNT', 'label': 'خصم 20% على VIP', 'status': 'ACTIVE', 'discountPct': 20, 'expiresAt': '2027-01-06T10:00:00.000Z', 'createdAt': '2026-12-07T10:00:00.000Z'},
+                {'id': 'b', 'wheel': 'LUCKY', 'type': 'VIP_DISCOUNT', 'label': 'خصم 20% على VIP', 'status': 'EXPIRED', 'discountPct': 20, 'expiresAt': '2027-01-06T10:00:00.000Z', 'createdAt': '2026-12-07T10:00:00.000Z'},
                 {'id': 'c', 'wheel': 'LUCKY', 'type': 'CUSTOM', 'label': 'قسيمة متجر', 'status': 'PENDING', 'giftText': 'قسيمة 5\$', 'createdAt': '2026-12-07T10:00:00.000Z'},
                 {'id': 'd', 'wheel': 'REFERRAL', 'type': 'POINTS', 'label': '100 نقطة', 'status': 'DELIVERED', 'points': '100', 'createdAt': '2026-12-07T10:00:00.000Z'},
               ],
@@ -473,8 +475,9 @@ void main() {
       expect(find.descendant(of: find.byKey(const Key('kpiPoints')), matching: find.text('250')), findsOneWidget);
       await t.scrollUntilVisible(find.byKey(const Key('reward-a')), 200);
       expect(find.text('VIP حتى 14/12/2026'), findsOneWidget);
-      await t.scrollUntilVisible(find.byKey(const Key('useDiscount-b')), 200);
-      expect(find.text('صالحة حتى 06/01/2027'), findsOneWidget);
+      await t.scrollUntilVisible(find.byKey(const Key('reward-b')), 200);
+      expect(find.text('انتهت في 06/01/2027'), findsOneWidget, reason: 'v2.0: an old discount reads as expired');
+      expect(find.byKey(const Key('useDiscount-b')), findsNothing, reason: 'there is no shop to use it in');
       await t.scrollUntilVisible(find.byKey(const Key('reward-c')), 200);
       expect(find.text('بانتظار التسليم'), findsOneWidget);
       await t.scrollUntilVisible(find.byKey(const Key('filter-REFERRAL')), -200);
@@ -486,4 +489,42 @@ void main() {
       await closeTree(t);
     });
   }
+
+  // v2.0: VIP is free — the VIP tab shows the status, the VIP rewards and how to win it; nothing can be bought.
+  for (final e in sizes.entries) {
+    testWidgets('free VIP screen (${e.key}): active VIP from a wheel, no price and no buy button', (t) async {
+      await useSize(t, e.value);
+      final server = FakeServer({
+        'GET /vip/status': (o) => {
+              'success': true,
+              'vipPro': {'enabled': true, 'purchasable': false},
+              'vip': {'active': true, 'source': 'LUCKY_WHEEL', 'free': true, 'until': '2026-12-24T10:00:00.000Z', 'daysLeft': 7, 'badge': {'icon': '👑', 'label': 'VIP'},
+                'rewards': {'dailyAvailable': true, 'dailyPoints': 50}},
+            },
+      });
+      ApiClient.instance.dio.httpClientAdapter = server;
+      await t.pumpWidget(app(const VipScreen()));
+      await settleFrames(t, frames: 5);
+      expect(find.byKey(const Key('vipFreeHero')), findsOneWidget);
+      expect(find.byKey(const Key('vipStatusCard')), findsOneWidget);
+      expect(find.text('جائزة من عجلة الحظ'), findsOneWidget);
+      expect(find.textContaining(RegExp(r'\$|USD|اشترِ|اشتراك مدفوع|اشتر الآن|ادفع|Google Play|متجر')), findsNothing);
+      expect(find.text('مكافأة VIP اليومية'), findsOneWidget);
+      expect(server.calls.map((c) => c.path), everyElement(isNot(matches(RegExp('packages|offers|billing|payments|subscribe')))));
+      await closeTree(t);
+    });
+  }
+
+  testWidgets('free VIP screen: without VIP it explains how to win it for free', (t) async {
+    await useSize(t, const Size(430, 932));
+    ApiClient.instance.dio.httpClientAdapter = FakeServer({
+      'GET /vip/status': (o) => {'success': true, 'vipPro': {'purchasable': false}, 'vip': {'active': false, 'free': true}},
+    });
+    await t.pumpWidget(app(const VipScreen()));
+    await settleFrames(t, frames: 5);
+    expect(find.byKey(const Key('vipNotActive')), findsOneWidget);
+    expect(find.text('عجلة الحظ'), findsOneWidget);
+    expect(find.text('عجلة الإحالات'), findsOneWidget);
+    await closeTree(t);
+  });
 }

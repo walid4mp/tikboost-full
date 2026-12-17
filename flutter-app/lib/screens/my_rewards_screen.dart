@@ -188,7 +188,6 @@ class _RewardCard extends StatelessWidget {
     final color = rewardStatusColor(status);
     final expires = formatLocalDate(r['expiresAt']);
     final vipUntil = formatLocalDate(r['vipUntilAfter']);
-    final canUseDiscount = type == 'VIP_DISCOUNT' && status == 'ACTIVE';
     return Container(
       key: Key('reward-${r['id']}'),
       margin: const EdgeInsets.only(bottom: 10),
@@ -229,10 +228,6 @@ class _RewardCard extends StatelessWidget {
             if (type == 'CUSTOM' && status == 'PENDING') ...[
               const SizedBox(height: 4),
               const Text('سيتواصل معك فريق TIKBOZ لتسليم الهدية.', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-            ],
-            if (canUseDiscount) ...[
-              const SizedBox(height: 8),
-              FilledButton.tonal(key: Key('useDiscount-${r['id']}'), onPressed: () => context.push('/shop'), child: const Text('استخدم الخصم')),
             ],
           ]),
         ),

@@ -9,8 +9,6 @@ import '../services/admob_service.dart';
 import '../providers/auth_provider.dart';
 import '../services/api_client.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../services/local_notification_service.dart';
 import '../services/rewards_repository.dart';
 import '../services/sound_service.dart';
 import '../widgets/odds_sheet.dart';
@@ -30,7 +28,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Map<String, dynamic> dailyTasks = const {'items': []};
   List<dynamic> achievements = const [];
   List<dynamic> weekly = const [];
-  List<dynamic> offers = const [];
   List<dynamic> campaigns = const [];
   bool loading = true;
   bool busy = false;
@@ -44,10 +41,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _load() async {
     try {
       Map<String, dynamic> rewardsData = const {};
-      List<dynamic> offersData = const [];
       List<dynamic> campaignsData = const [];
       try { rewardsData = Map<String, dynamic>.from(await RewardsRepository.instance.status()); } catch (_) {}
-      try { offersData = await RewardsRepository.instance.personalizedOffers(); } catch (_) {}
       try {
         final r = await ApiClient.instance.dio.get('/campaigns/mine');
         campaignsData = List<dynamic>.from((r.data as Map)['campaigns'] ?? const []);
@@ -61,18 +56,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         dailyTasks = Map<String, dynamic>.from(rewardsData['dailyTasks'] ?? const {'items': []});
         achievements = List<dynamic>.from(rewardsData['achievements'] ?? const []);
         weekly = List<dynamic>.from(rewardsData['weekly'] ?? const []);
-        offers = offersData.where((o) => o is Map && '${o['playProductId'] ?? ''}'.trim().isNotEmpty).toList(); // buyable on Google Play only
         campaigns = campaignsData.take(5).toList();
       });
-      if (offersData.isNotEmpty) {
-        final prefs = await SharedPreferences.getInstance();
-        final offer = Map<String, dynamic>.from(offersData.first as Map);
-        final key = 'offer_seen_${offer['id']}';
-        if (offer['showNotification'] != false && prefs.getBool(key) != true) {
-          await prefs.setBool(key, true);
-          await LocalNotificationService.instance.show('🎁 عرض خاص لك', '${offer['title']} — خصم ${offer['discountPct'] ?? 0}%');
-        }
-      }
     } catch (_) {
       // keep screen usable even if some requests fail
     } finally {
@@ -347,11 +332,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () async { await SoundService.instance.playTap(); context.push('/wheel'); }, icon: const Icon(Icons.casino_rounded, color: AppColors.red), label: Text('عجلة TIKBOZ • ${wheel['dailyRemaining'] ?? 0} لفة متبقية'))),
             const SizedBox(height: 10),
             SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () async { await SoundService.instance.playTap(); context.push('/missions'); }, icon: const Icon(Icons.emoji_events_rounded, color: Colors.amber), label: const Text('المستويات والمهام'))),
-            // v1.8: offers are bought with Google Play in the shop (the only payment method)
-            if (offers.isNotEmpty) ...[const SizedBox(height: 18), _PersonalOfferCard(offer: Map<String, dynamic>.from(offers.first as Map), onBuy: () async {
-              await SoundService.instance.playTap();
-              if (mounted) context.push('/shop');
-            })],
             const SizedBox(height: 20),
             _SectionTitle(title: 'مهام اليوم', action: 'عرض الكل', onTap: () => context.go('/earn')),
             const SizedBox(height: 10),
@@ -451,22 +431,6 @@ class _EmptyAura extends StatelessWidget {
       child: Center(child: Text(text, style: const TextStyle(color: AppColors.textMuted))),
     );
   }
-}
-
-class _PersonalOfferCard extends StatelessWidget {
-  final Map<String,dynamic> offer; final VoidCallback onBuy;
-  const _PersonalOfferCard({required this.offer, required this.onBuy});
-  @override Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(18),
-    decoration: BoxDecoration(gradient: const LinearGradient(colors:[Color(0xFFFF3B5C),Color(0xFF9B1C35)]), borderRadius: BorderRadius.circular(20), boxShadow:[BoxShadow(color:Color(0x55FF3B5C),blurRadius:18,offset:Offset(0,8))]),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children:[
-      const Text('🎁 عرض خاص لك', style: TextStyle(color:Colors.white70,fontWeight:FontWeight.w700)),
-      const SizedBox(height:5), Text(offer['title']?.toString() ?? 'عرض مخصص لك', style: const TextStyle(color:Colors.white,fontSize:19,fontWeight:FontWeight.w900)),
-      if('${offer['description']??''}'.trim().isNotEmpty) ...[const SizedBox(height:6),Text('${offer['description']}',style:const TextStyle(color:Colors.white70))],
-      const SizedBox(height:12), Row(children:[Text('\$${double.tryParse('${offer['newPrice']??0}')?.toStringAsFixed(2) ?? '0.00'}',style:const TextStyle(color:Colors.white,fontSize:28,fontWeight:FontWeight.w900)), const SizedBox(width:10), if(offer['oldPrice'] != null && double.tryParse('${offer['oldPrice']}') != null) Text('\$${double.parse('${offer['oldPrice']}').toStringAsFixed(2)}',style:const TextStyle(color:Colors.white60,decoration:TextDecoration.lineThrough))]),
-      const SizedBox(height:10), SizedBox(width:double.infinity,child:ElevatedButton(onPressed:onBuy,style:ElevatedButton.styleFrom(backgroundColor:Colors.white,foregroundColor:AppColors.red),child:const Text('استفد من العرض الآن')))
-    ])
-  );
 }
 
 class _WeeklyCard extends StatelessWidget {

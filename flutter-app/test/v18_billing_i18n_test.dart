@@ -1,4 +1,4 @@
-// TIKBOZ v1.8: Google Play Billing decisions of the app, the VIP source, referral reasons and the AR/EN/FR texts.
+// TIKBOZ v1.8 / v2.0: the (free) VIP source, referral reasons, the AR/EN/FR texts, and no payment code left.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,92 +7,24 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tikboz/i18n/i18n.dart';
 import 'package:tikboz/i18n/translations_v18.dart';
 import 'package:tikboz/screens/referrals_screen.dart' show referralRejectReason;
-import 'package:tikboz/services/play_billing.dart';
+import 'package:tikboz/services/vip_status.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
   tearDown(() async => I18n.instance.setLang('ar'));
 
-  group('Google Play catalog from GET /billing/google-play/config', () {
-    test('one-time products and subscriptions are told apart, the account id is kept', () {
-      final c = PlayCatalog.fromJson({
-        'configured': true, 'billingAccountId': 'a' * 64,
-        'inapp': ['points_1000', ' offer_x ', ''], 'subs': ['vip_month', 'vip_month_20off'],
-      });
-      expect(c.configured, isTrue);
-      expect(c.accountId, 'a' * 64);
-      expect(c.inapp, {'points_1000', 'offer_x'});
-      expect(c.isSubscription('vip_month_20off'), isTrue);
-      expect(c.isSubscription('points_1000'), isFalse);
-    });
-    test('a server without Google Play keys: nothing can be bought, nothing crashes', () {
-      final c = PlayCatalog.fromJson({'configured': false, 'billingAccountId': null});
-      expect(c.configured, isFalse);
-      expect(c.accountId, isNull);
-      expect(PlayCatalog.fromJson(null).inapp, isEmpty);
-    });
-  });
-
-  group('the verify request', () {
-    test('a points package sends its package id, not a plan', () {
-      expect(playVerifyBody(productId: 'points_1000', purchaseToken: 't', subscription: false, packageId: 'p1', planKey: 'ignored'),
-          {'productId': 'points_1000', 'purchaseToken': 't', 'type': 'inapp', 'packageId': 'p1'});
-    });
-    test('an offer sends its offer id', () {
-      expect(playVerifyBody(productId: 'offer_x', purchaseToken: 't', subscription: false, offerId: 'o1')['offerId'], 'o1');
-    });
-    test('a VIP subscription bought with a wheel discount sends the plan and the coupon', () {
-      expect(playVerifyBody(productId: 'vip_month_20off', purchaseToken: 't', subscription: true, planKey: 'vip_month', discountRewardId: 'r1', packageId: 'x'),
-          {'productId': 'vip_month_20off', 'purchaseToken': 't', 'type': 'subs', 'planKey': 'vip_month', 'discountRewardId': 'r1'});
-    });
-  });
-
-  group('what the app does with the server answer (the phone result alone is never trusted)', () {
-    test('granted now or before: the purchase is completed on the device', () {
-      expect(playOutcome(201, {'status': 'GRANTED'}), PlayOutcome.granted);
-      expect(playOutcome(201, {'status': 'ACTIVE'}), PlayOutcome.granted);
-      expect(playOutcome(200, {'status': 'ALREADY_PROCESSED', 'alreadyProcessed': true}), PlayOutcome.alreadyDone);
-      expect(playShouldComplete(PlayOutcome.granted), isTrue);
-      expect(playShouldComplete(PlayOutcome.alreadyDone), isTrue);
-    });
-    test('pending payment: nothing granted, not completed', () {
-      expect(playOutcome(202, {'status': 'PENDING'}), PlayOutcome.pending);
-      expect(playShouldComplete(PlayOutcome.pending), isFalse);
-    });
-    test('refused (another account, already claimed, not our product, not paid): never completed', () {
-      for (final code in ['PURCHASE_ACCOUNT_MISMATCH', 'PURCHASE_ALREADY_CLAIMED', 'PRODUCT_MISMATCH', 'PURCHASE_NOT_VERIFIED', 'VIP_SUBSCRIPTION_INACTIVE']) {
-        final o = playOutcome(code == 'PURCHASE_ACCOUNT_MISMATCH' || code == 'PURCHASE_ALREADY_CLAIMED' ? 409 : 400, {'code': code});
-        expect(o, PlayOutcome.refused, reason: code);
-        expect(playShouldComplete(o), isFalse);
-      }
-    });
-    test('network / server not configured: kept on the device to retry, never completed', () {
-      expect(playOutcome(null, null), PlayOutcome.retry);
-      expect(playOutcome(503, {'code': 'GOOGLE_PLAY_NOT_CONFIGURED'}), PlayOutcome.retry);
-      expect(playOutcome(500, null), PlayOutcome.retry);
-      expect(playShouldComplete(PlayOutcome.retry), isFalse);
-    });
-  });
-
-  group('VIP: a free (reward) VIP is never asked to pay', () {
-    test('canPurchase from the server decides', () {
-      expect(vipCanPurchase({'active': true, 'source': 'LUCKY_WHEEL', 'canPurchase': false}), isFalse);
-      expect(vipCanPurchase({'active': false, 'canPurchase': true}), isTrue);
-      expect(vipCanPurchase({'active': false, 'canPurchase': false}), isFalse, reason: 'VIP sales disabled by the admin');
-    });
-    test('an older server without canPurchase: only when not active', () {
-      expect(vipCanPurchase({'active': true}), isFalse);
-      expect(vipCanPurchase({}), isTrue);
-    });
-    test('the source of the current VIP in AR / EN / FR', () async {
-      expect(vipSourceLabel('PLAY'), 'اشتراك مدفوع عبر Google Play');
+  group('VIP is free (v2.0)', () {
+    test('the source of the current VIP in AR / EN / FR; an old paid period is never shown as a purchase', () async {
       expect(vipSourceLabel('REFERRAL_WHEEL'), 'جائزة من عجلة الإحالات');
+      expect(vipSourceLabel('PLAY'), 'فترة VIP سابقة');
+      expect(vipSourceLabel(null), 'VIP مجاني');
       await I18n.instance.setLang('en');
       expect(tr(vipSourceLabel('LUCKY_WHEEL')), 'Prize from the lucky wheel');
       expect(tr(vipSourceLabel('ADMIN')), 'Granted by the TIKBOZ team');
+      expect(tr(vipSourceLabel(null)), 'Free VIP');
       await I18n.instance.setLang('fr');
-      expect(tr(vipSourceLabel('PLAY')), 'Abonnement payé via Google Play');
+      expect(tr(vipSourceLabel('PLAY')), 'Période VIP précédente');
     });
   });
 
@@ -135,18 +67,18 @@ void main() {
     expect(tr('عجلة الإحالات • 14/12/2026'), 'Roue des parrainages • 14/12/2026');
   });
 
-  test('no other payment method is left in the app (Google Play only)', () {
-    final lib = Directory('lib');
-    final banned = RegExp(r'manual_transfer|/packages/buy|/vip/subscribe|/offers/[^\s]*/buy|paypal|binance|redotpay|baridimob|usdt|receiptImageData', caseSensitive: false);
+  test('v2.0: no purchase, payment, store or billing code is left in the app', () {
+    final banned = RegExp(r'in_app_purchase|InAppPurchase|BillingClient|play_billing|/packages|/offers|/billing|/payments|/vip/subscribe|/user/purchases|manual_transfer|paypal|binance|redotpay|baridimob|usdt|receiptImageData|priceCents|ShopScreen|PaymentHistory|/shop', caseSensitive: false);
     final hits = <String>[];
-    for (final f in lib.listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+    for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+      if (f.path.contains('${Platform.pathSeparator}i18n${Platform.pathSeparator}')) continue; // old translation keys are harmless text
       final lines = f.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
-        // the admin screen may still OPEN the receipt of an old manual payment (records are kept, never deleted)
-        if (f.path.endsWith('admin_screen.dart') && lines[i].contains("r.data['receiptImageData']")) continue;
         if (banned.hasMatch(lines[i])) hits.add('${f.path}:${i + 1}: ${lines[i].trim()}');
       }
     }
     expect(hits, isEmpty);
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    expect(pubspec.contains('in_app_purchase'), isFalse, reason: 'no Google Play Billing library (no BILLING permission)');
   });
 }

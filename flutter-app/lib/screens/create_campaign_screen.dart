@@ -298,11 +298,11 @@ class _CreateCampaignScreenState extends ConsumerState<CreateCampaignScreen> {
                         const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text('استهداف الجنس والدول ميزة VIP 👑', style: TextStyle(fontWeight: FontWeight.w900)),
                           SizedBox(height: 4),
-                          Text('فعّل VIP لتحديد الجمهور حسب الجنس والدولة. الحملات العادية تستهدف الجميع حول العالم.', style: TextStyle(color: AppColors.textMuted, height: 1.35, fontSize: 12)),
+                          Text('اربح VIP مجاناً من العجلات لتحديد الجمهور حسب الجنس والدولة. الحملات العادية تستهدف الجميع حول العالم.', style: TextStyle(color: AppColors.textMuted, height: 1.35, fontSize: 12)),
                         ])),
                         IconButton(
                           tooltip: tr('عرض VIP'),
-                          onPressed: () => context.push('/shop'),
+                          onPressed: () => context.push('/vip'),
                           icon: const Icon(Icons.workspace_premium_rounded, color: AppColors.purple),
                         ),
                       ]),

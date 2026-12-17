@@ -75,11 +75,6 @@ class RewardsRepository {
     return Map<String, dynamic>.from(r.data as Map);
   }
 
-  Future<List<dynamic>> personalizedOffers() async {
-    final r = await ApiClient.instance.dio.get('/offers/personalized');
-    return List<dynamic>.from(r.data['offers'] ?? const []);
-  }
-
   Future<List<dynamic>> weekly() async {
     final r = await ApiClient.instance.dio.get('/rewards/weekly');
     return List<dynamic>.from(r.data['items'] ?? const []);

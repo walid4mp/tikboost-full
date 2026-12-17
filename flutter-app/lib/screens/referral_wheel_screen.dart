@@ -210,7 +210,6 @@ class _ReferralWheelScreenState extends ConsumerState<ReferralWheelScreen> {
       final action = await showWheelResultDialog(context, out, accent: const [Color(0xff34d399), Color(0xff0ea5e9)]);
       if (!mounted) return;
       if (action == WheelResultAction.rewards) context.push('/my-rewards');
-      if (action == WheelResultAction.shop) context.push('/shop');
     } catch (_) {
       _snack('تعذرت المشاركة الآن. حاول مرة أخرى.');
     } finally {

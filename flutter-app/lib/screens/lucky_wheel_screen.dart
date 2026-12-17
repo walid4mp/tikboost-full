@@ -180,7 +180,6 @@ class _LuckyWheelScreenState extends ConsumerState<LuckyWheelScreen> {
       final action = await showWheelResultDialog(context, out);
       if (!mounted) return;
       if (action == WheelResultAction.rewards) context.push('/my-rewards');
-      if (action == WheelResultAction.shop) context.push('/shop');
     } catch (_) {
       _message('فشل الدوران');
     } finally {

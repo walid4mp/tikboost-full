@@ -20,7 +20,7 @@ class MainShell extends ConsumerWidget {
     ('/home', Icons.auto_awesome_rounded, 'الرئيسية'),
     ('/earn', Icons.bolt_rounded, 'اكسب'),
     ('/create', Icons.add_rounded, 'حملة'),
-    ('/shop', Icons.workspace_premium_rounded, 'VIP'),
+    ('/vip', Icons.workspace_premium_rounded, 'VIP'),
     ('/profile', Icons.person_rounded, 'حسابي'),
   ];
 

@@ -16,7 +16,7 @@ String formatLocalDate(dynamic iso) {
 }
 
 /// What the user does after the result dialog.
-enum WheelResultAction { close, rewards, shop }
+enum WheelResultAction { close, rewards }
 
 /// The words shown for a delivered reward — the SERVER decided and delivered it (the reward row of the spin).
 class WheelResultView {
@@ -59,15 +59,6 @@ class WheelResultView {
       return WheelResultView(
         emoji: '👑', title: 'مبروك! VIP مفعّل', headline: type == 'VIP_UPGRADE' ? 'ترقية VIP • $days يوم' : 'اشتراك VIP • $days يوم',
         detail: until.isEmpty ? how : '$how ينتهي في $until', won: true, celebrate: true, cta: WheelResultAction.rewards, ctaLabel: 'جوائزي',
-      );
-    }
-    if (type == 'VIP_DISCOUNT') {
-      final pct = _n(reward['discountPct']);
-      final until = formatLocalDate(reward['expiresAt']);
-      return WheelResultView(
-        emoji: '🏷️', title: 'ربحت خصماً على VIP', headline: 'خصم $pct%',
-        detail: until.isEmpty ? 'استخدمه عند الاشتراك في VIP.' : 'استخدمه عند الاشتراك في VIP قبل $until.', won: true, celebrate: true,
-        cta: WheelResultAction.shop, ctaLabel: 'استخدم الخصم',
       );
     }
     // CUSTOM gift: delivered by the team (status PENDING until the admin confirms the delivery)

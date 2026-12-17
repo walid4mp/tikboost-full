@@ -31,11 +31,10 @@ import 'screens/my_campaigns_screen.dart';
 import 'screens/notifications_screen.dart';
 import 'screens/profile_completion_screen.dart';
 import 'screens/profile_screen.dart';
-import 'screens/payment_history_screen.dart';
 import 'screens/referrals_screen.dart';
 import 'screens/reset_password_screen.dart';
 import 'screens/settings_screen.dart';
-import 'screens/shop_screen.dart';
+import 'screens/vip_screen.dart';
 import 'screens/signup_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/admob_service.dart';
@@ -309,9 +308,8 @@ class _TikbozAppState extends ConsumerState<TikbozApp> with WidgetsBindingObserv
               path: '/create',
               builder: (_, __) => const CreateCampaignScreen(),
             ),
-            GoRoute(path: '/shop', builder: (_, __) => const ShopScreen()),
+            GoRoute(path: '/vip', builder: (_, __) => const VipScreen()),
             GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen()),
-            GoRoute(path: '/payments/history', builder: (_, __) => const PaymentHistoryScreen()),
             GoRoute(
               path: '/profile/complete',
               builder: (_, __) => const ProfileCompletionScreen(),

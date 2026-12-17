@@ -10,6 +10,7 @@ import 'translations_v16.dart';
 import 'translations_v17.dart';
 import 'translations_v18.dart';
 import 'translations_v110.dart';
+import 'translations_v20.dart';
 
 /// Lightweight runtime localization (Arabic / English / Français).
 ///
@@ -73,7 +74,7 @@ String tr(String ar) {
   final lang = I18n.instance.lang;
   if (lang == 'ar' || ar.isEmpty) return ar;
   final idx = lang == 'en' ? 0 : 1;
-  final hit = kTr[ar] ?? kTrExtra[ar] ?? kTrV16[ar] ?? kTrV17[ar] ?? kTrV18[ar] ?? kTrV110[ar];
+  final hit = kTr[ar] ?? kTrExtra[ar] ?? kTrV16[ar] ?? kTrV17[ar] ?? kTrV18[ar] ?? kTrV110[ar] ?? kTrV20[ar];
   if (hit != null) {
     final v = hit[idx];
     return v.isEmpty ? ar : v;
