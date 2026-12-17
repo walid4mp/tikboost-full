@@ -238,7 +238,7 @@ const money = (usd) => {
   return { currencyCode: 'USD', units: String(Number(u)), nanos: Number((f + '000000000').slice(0, 9)) };
 };
 const q = (o) => `?${new URLSearchParams(o)}`;
-const errText = (e) => (e instanceof PlayError ? `${e.status} ${(e.body && e.body.error && e.body.error.message) || e.message}` : e.message);
+const errText = (e) => (e instanceof PlayError ? `${e.message}${e.body && e.body.error && e.body.error.details ? ` details=${JSON.stringify(e.body.error.details).slice(0, 800)}` : ''}${e.body && e.body.error && e.body.error.status ? ` status=${e.body.error.status}` : ''}` : e.message);
 
 async function convert(usd) {
   const r = await call('POST', `${app}/pricing:convertRegionPrices`, { body: { price: money(usd) } });
