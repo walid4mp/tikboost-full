@@ -18,7 +18,10 @@ class PlayCatalog {
   final Set<String> inapp;
   final Set<String> subs;
 
-  const PlayCatalog({this.configured = false, this.accountId, this.inapp = const {}, this.subs = const {}});
+  /// v1.9: the server read Play Console and only lists products that are ACTIVE there.
+  final bool storeChecked;
+
+  const PlayCatalog({this.configured = false, this.accountId, this.inapp = const {}, this.subs = const {}, this.storeChecked = false});
 
   factory PlayCatalog.fromJson(Map<String, dynamic>? json) {
     final j = json ?? const <String, dynamic>{};
@@ -29,8 +32,12 @@ class PlayCatalog {
       accountId: account.isEmpty ? null : account,
       inapp: ids(j['inapp']),
       subs: ids(j['subs']),
+      storeChecked: j['storeChecked'] == true,
     );
   }
+
+  /// Everything the server allows to sell now.
+  Set<String> get all => {...inapp, ...subs};
 
   bool isSubscription(String productId) => subs.contains(productId);
 }
@@ -80,6 +87,7 @@ const _refusedCodes = <String>{
   'PURCHASE_ACCOUNT_MISMATCH', 'PURCHASE_ALREADY_CLAIMED', 'VIP_PURCHASE_ALREADY_CLAIMED', 'PRODUCT_MISMATCH',
   'PURCHASE_PRODUCT_MISMATCH', 'VIP_PRODUCT_MISMATCH', 'PURCHASE_NOT_VERIFIED', 'VIP_PURCHASE_NOT_VERIFIED',
   'VIP_SUBSCRIPTION_INACTIVE', 'DISCOUNT_NOT_ON_PLAY', 'DISCOUNT_WRONG_PLAN', 'DISCOUNT_NOT_FOUND', 'DISCOUNT_NOT_ACTIVE',
+  'OFFER_NOT_AVAILABLE', 'OFFER_LIMIT_REACHED',
 };
 
 /// Maps the HTTP answer of /billing/google-play/verify to what the app does.
@@ -123,4 +131,34 @@ bool vipCanPurchase(Map<String, dynamic> vipStatus) {
   final v = vipStatus['canPurchase'];
   if (v is bool) return v;
   return vipStatus['active'] != true;
+}
+
+/// v1.9: which variant of a Google Play subscription to show and to buy.
+/// Google Play returns one entry per offer the user is ELIGIBLE for, plus the base plan (offerId null).
+/// The price shown is the base plan's; the purchase uses the introductory offer (free trial / first-period
+/// discount) when Google offered one to this user, otherwise the base plan.
+class PlayVariantChoice {
+  final int buyIndex;
+  final int priceIndex;
+  const PlayVariantChoice(this.buyIndex, this.priceIndex);
+}
+
+PlayVariantChoice? choosePlayVariant(List<String?> offerIds) {
+  if (offerIds.isEmpty) return null;
+  final base = offerIds.indexWhere((o) => o == null || o.isEmpty);
+  final offer = offerIds.indexWhere((o) => o != null && o.isNotEmpty);
+  final price = base >= 0 ? base : 0;
+  return PlayVariantChoice(offer >= 0 ? offer : price, price);
+}
+
+/// Short label of an introductory offer phase (free trial or first-period price), from Google Play's data.
+String? playIntroLabel({required int priceMicros, required String formattedPrice, required String billingPeriod}) {
+  final m = RegExp(r'^P(\d+)([DWMY])$').firstMatch(billingPeriod);
+  String? period;
+  if (m != null) {
+    final n = int.parse(m.group(1)!);
+    period = switch (m.group(2)) { 'D' => '$n يوم', 'W' => n == 1 ? 'أسبوع' : '$n أسابيع', 'M' => n == 1 ? 'شهر' : '$n أشهر', _ => n == 1 ? 'سنة' : '$n سنوات' };
+  }
+  if (priceMicros == 0) return period == null ? 'تجربة مجانية' : 'تجربة مجانية لمدة $period';
+  return period == null ? 'سعر أول فترة: $formattedPrice' : 'أول $period بسعر $formattedPrice';
 }

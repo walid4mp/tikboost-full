@@ -1,7 +1,7 @@
 name: tikboz
 description: "TIKBOZ by WHSTO - social rewards and engagement platform"
 publish_to: 'none'
-version: 1.8.1+17
+version: 1.9.0+18
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -30,6 +30,7 @@ dependencies:
   firebase_messaging: ^15.2.10
   google_sign_in: ^6.2.2
   in_app_purchase: ^3.2.1
+  in_app_purchase_android: ^0.5.5
   timezone: ^0.9.4
 
 dev_dependencies:
