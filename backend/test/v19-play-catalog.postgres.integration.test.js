@@ -238,3 +238,22 @@ test('C6. admin: every product with its Play Console state; a subscription can b
   const after = await prisma.vipSubscription.findUnique({ where: { id: sub.id } });
   assert.equal(after.autoRenewing, false); assert.equal(after.status, 'ACTIVE', 'cancelled renewal keeps VIP until the end of the paid period');
 });
+
+test('C7. admin: the Google Play key check tells allowed from denied, read-only', async () => {
+  const ok = await api('/api/admin/payments/play-permissions', { token: adminToken });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.configured, true);
+  assert.ok(ok.body.checks.length >= 4);
+  const denied = (e) => { const x = new Error('Google Play API 403'); x.data = { status: 403 }; throw x; };
+  const invalid = () => { const x = new Error('Google Play API 400'); x.data = { status: 400 }; throw x; };
+  gp.setApiClient({ ...play.api, getProduct: invalid, getSubscription: invalid, listVoided: denied, listCatalog: async () => ({ inapp: [], subs: [] }) });
+  const r = await api('/api/admin/payments/play-permissions', { token: adminToken });
+  assert.equal(r.body.ok, false);
+  const by = Object.fromEntries(r.body.checks.map((c) => [c.name, c.result]));
+  assert.equal(by['verify a one-time purchase'], 'ALLOWED');
+  assert.equal(by['verify a subscription'], 'ALLOWED');
+  assert.equal(by['read refunds (voided purchases)'], 'DENIED');
+  assert.equal(by['read store products'], 'ALLOWED');
+  const noAuth = await api('/api/admin/payments/play-permissions');
+  assert.ok([401, 403].includes(noAuth.status));
+});

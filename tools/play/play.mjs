@@ -23,6 +23,11 @@
  *                                    prices converted by Google from USD for every region, then activates them.
  *                                    Idempotent: a product that already exists is never modified (its price stays
  *                                    what the owner set), only activated if it is not active yet.
+ *   catalog-verify --file F          read-only: every catalog product exists, is ACTIVE, has the catalog US price,
+ *                                    base plan, billing period and offer; lists Play products not in the catalog.
+ *                                    Exit 3 on any mismatch.
+ *   perms                            read-only: what the service account may do (testing tracks, products,
+ *                                    purchase verification, refunds). Exit 4 if something is denied.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -400,6 +405,98 @@ async function catalogApply({ file, dryRun }) {
   return out;
 }
 
+/* ------------------------------------------------------------------ checks (read-only) */
+
+const usdOf = (price) => (price && price.currencyCode === 'USD' ? `${Number(price.units || 0)}.${String(Math.round(Number(price.nanos || 0) / 1e7)).padStart(2, '0')}` : null);
+const sameUsd = (a, b) => a !== null && Number(a).toFixed(2) === Number(b).toFixed(2);
+
+/**
+ * Compares Play Console with catalog F, product by product: it exists, it is ACTIVE, the US price equals the catalog
+ * price, a subscription has the catalog base plan with the catalog billing period and the introductory offer ACTIVE.
+ * Also lists products in Play Console that the catalog does not know. Read-only.
+ */
+async function catalogVerify({ file }) {
+  const cat = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const out = { packageName: PACKAGE, ok: true, checked: 0, products: [], notInCatalog: [], errors: [] };
+  const add = (r) => { r.ok = r.problems.length === 0; if (!r.ok) out.ok = false; out.products.push(r); out.checked += 1; };
+  const known = new Set();
+  for (const [kind, list] of [['points', cat.points || []], ['offer', cat.offers || []]]) {
+    for (const p of list) {
+      known.add(p.productId);
+      const r = { productId: p.productId, type: 'inapp', kind, expectedUsd: p.priceUsd, problems: [] };
+      try {
+        const prod = await getOrNull(`${app}/oneTimeProducts/${encodeURIComponent(p.productId)}`);
+        if (!prod) { r.problems.push('MISSING in Play Console'); add(r); continue; }
+        const opt = (prod.purchaseOptions || []).find((o) => o.purchaseOptionId === 'buy') || (prod.purchaseOptions || [])[0];
+        r.state = opt ? opt.state : 'NO_PURCHASE_OPTION';
+        if (!opt || opt.state !== 'ACTIVE') r.problems.push(`purchase option not ACTIVE (${r.state})`);
+        const us = ((opt && opt.regionalPricingAndAvailabilityConfigs) || []).find((x) => x.regionCode === 'US');
+        r.playUsd = us ? usdOf(us.price) : null;
+        if (!sameUsd(r.playUsd, p.priceUsd)) r.problems.push(`US price ${r.playUsd} != catalog ${p.priceUsd}`);
+        r.regions = ((opt && opt.regionalPricingAndAvailabilityConfigs) || []).length;
+      } catch (e) { r.problems.push(errText(e)); }
+      add(r);
+    }
+  }
+  for (const p of cat.vip || []) {
+    known.add(p.productId);
+    const r = { productId: p.productId, type: 'subs', basePlanId: p.basePlanId, expectedPeriod: p.period, expectedUsd: p.priceUsd, problems: [] };
+    try {
+      const sub = await getOrNull(`${app}/subscriptions/${encodeURIComponent(p.productId)}`);
+      if (!sub) { r.problems.push('MISSING in Play Console'); add(r); continue; }
+      const bp = (sub.basePlans || []).find((b) => b.basePlanId === p.basePlanId);
+      if (!bp) { r.problems.push(`base plan ${p.basePlanId} MISSING`); add(r); continue; }
+      r.state = bp.state;
+      if (bp.state !== 'ACTIVE') r.problems.push(`base plan not ACTIVE (${bp.state})`);
+      r.playPeriod = bp.autoRenewingBasePlanType && bp.autoRenewingBasePlanType.billingPeriodDuration;
+      if (r.playPeriod !== p.period) r.problems.push(`billing period ${r.playPeriod} != catalog ${p.period}`);
+      const us = (bp.regionalConfigs || []).find((x) => x.regionCode === 'US');
+      r.playUsd = us ? usdOf(us.price) : null;
+      if (!sameUsd(r.playUsd, p.priceUsd)) r.problems.push(`US price ${r.playUsd} != catalog ${p.priceUsd}`);
+      r.regions = (bp.regionalConfigs || []).length;
+      if (p.offer) {
+        const offer = await getOrNull(`${app}/subscriptions/${encodeURIComponent(p.productId)}/basePlans/${encodeURIComponent(p.basePlanId)}/offers/${encodeURIComponent(p.offer.offerId)}`);
+        r.offer = offer ? `${p.offer.offerId}:${offer.state}` : `${p.offer.offerId}:MISSING`;
+        if (!offer || offer.state !== 'ACTIVE') r.problems.push(`offer ${r.offer}`);
+        else if (((offer.phases || [])[0] || {}).duration !== p.offer.duration) r.problems.push(`offer duration ${((offer.phases || [])[0] || {}).duration} != catalog ${p.offer.duration}`);
+      }
+    } catch (e) { r.problems.push(errText(e)); }
+    add(r);
+  }
+  try {
+    const listed = await products();
+    for (const x of [...listed.oneTimeProducts, ...listed.subscriptions]) if (!known.has(x.productId)) out.notInCatalog.push(x.productId);
+    out.errors.push(...listed.errors);
+  } catch (e) { out.errors.push(errText(e)); }
+  return out;
+}
+
+/**
+ * What the service account may do on this app, tested with harmless read calls (a made-up purchase token is never
+ * valid: Google answers 400/404 when the account is allowed to look, 401/403 when it is not).
+ * The server needs: purchases (verify, acknowledge, consume) and voided purchases (refunds).
+ */
+async function perms() {
+  const fake = 'tikboz-permission-check-not-a-real-token';
+  const out = { packageName: PACKAGE, ok: true, checks: [] };
+  const check = async (name, need, fn, okStatuses = []) => {
+    const r = { name, needs: need };
+    try { await fn(); r.result = 'ALLOWED'; } catch (e) {
+      if (e instanceof PlayError && okStatuses.includes(e.status)) r.result = 'ALLOWED';
+      else if (e instanceof PlayError && (e.status === 401 || e.status === 403)) { r.result = 'DENIED'; r.error = e.message; out.ok = false; }
+      else { r.result = 'UNKNOWN'; r.error = errText(e); out.ok = false; }
+    }
+    out.checks.push(r);
+  };
+  try { serviceAccount(); } catch (e) { return { ...out, ok: false, error: e.message }; }
+  await check('read tracks (upload to testing)', 'Release to testing tracks', async () => { const id = await newEdit(); await call('GET', `${app}/edits/${id}/tracks`); await deleteEdit(id); });
+  await check('read store products', 'View app information', () => call('GET', `${app}/oneTimeProducts?pageSize=1`));
+  await check('verify a one-time purchase', 'Manage orders and subscriptions', () => call('GET', `${app}/purchases/products/points_100k/tokens/${fake}`), [400, 404, 410]);
+  await check('verify a subscription', 'Manage orders and subscriptions', () => call('GET', `${app}/purchases/subscriptionsv2/tokens/${fake}`), [400, 404, 410]);
+  await check('read refunds (voided purchases)', 'View financial data + Manage orders and subscriptions', () => call('GET', `${app}/purchases/voidedpurchases?maxResults=1`));
+  return out;
+}
+
 async function main() {
   const a = args(process.argv.slice(2));
   const cmd = a._[0];
@@ -415,10 +512,22 @@ async function main() {
     if (result.errors.length) process.exit(2);
     return;
   }
+  else if (cmd === 'catalog-verify') {
+    result = await catalogVerify({ file: a.file });
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exit(3);
+    return;
+  }
+  else if (cmd === 'perms') {
+    result = await perms();
+    console.log(JSON.stringify(result, null, 2));
+    if (!result.ok) process.exit(4);
+    return;
+  }
   else if (cmd === 'tracks') {
     result = { packageName: PACKAGE, tracks: (await listTracks()).map((t) => ({ track: t.track, releases: (t.releases || []).map((r) => ({ name: r.name, status: r.status, versionCodes: r.versionCodes, userFraction: r.userFraction })) })) };
   }
-  else throw new Error('usage: play.mjs next-version-code|upload|verify|tracks|products [options]');
+  else throw new Error('usage: play.mjs next-version-code|upload|verify|tracks|products|probe|catalog-apply|catalog-verify|perms [options]');
   console.log(JSON.stringify(result, null, 2));
 }
 

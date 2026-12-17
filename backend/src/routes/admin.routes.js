@@ -134,6 +134,7 @@ r.get('/payments/events', P('payments'), v16.paymentEvents);
 r.get('/payments/play-catalog', P(['payments', 'purchases']), v16.playCatalogStatus);
 r.post('/payments/play-catalog/refresh', P('payments'), v16.playCatalogStatus);
 r.post('/payments/play-subscriptions/:id/sync', P(['payments', 'vip']), v16.playSubscriptionSync);
+r.get('/payments/play-permissions', P('payments'), v16.playPermissions);
 r.post('/payments/play-sweep', P('payments'), v16.playSweep);
 
 r.get('/offers', P('offers'), offerCtrl.listAdmin);

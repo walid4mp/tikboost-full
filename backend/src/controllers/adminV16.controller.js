@@ -399,6 +399,11 @@ const playSubscriptionSync = asyncHandler(async (req, res) => {
 });
 
 /** v1.9: runs the Google Play sweep now (subscriptions due + refunds since the last run). */
+/** v1.9: can the server's Google Play key verify purchases and read refunds? (read-only, admin) */
+const playPermissions = asyncHandler(async (req, res) => {
+  res.json({ success: true, ...(await require('../services/googlePlay.service').permissionCheck()) });
+});
+
 const playSweep = asyncHandler(async (req, res) => {
   const gp = require('../services/googlePlay.service');
   const out = await gp.sweep(new Date(), { force: true });
@@ -442,7 +447,7 @@ const auditLog = asyncHandler(async (req, res) => {
   res.json({ success: true, items, total });
 });
 
-module.exports = { playCatalogStatus, playSubscriptionSync, playSweep,
+module.exports = { playCatalogStatus, playPermissions, playSubscriptionSync, playSweep,
   me, getLinks, putLinks, checkLinkHandler,
   getMaintenance, putMaintenance, maintenanceHistory, getUpdates, putUpdates, createRelease,
   emailStatus, emailTest, emailLogs,
