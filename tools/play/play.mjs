@@ -15,7 +15,7 @@
  *   verify --track T --version-code V
  *                                    reads the track back (new read-only edit, deleted afterwards) and fails
  *                                    unless a release on T contains V
- *   products                         lists the in-app products and subscriptions present in Play Console
+ *   products                         lists the one-time products and subscriptions present in Play Console
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -154,10 +154,21 @@ async function upload({ aab, track, name, notesFile, status = 'completed' }) {
       ...(notes ? { releaseNotes: [{ language: 'ar', text: notes }, { language: 'en-US', text: notes }] } : {}),
     });
 
-    let finalStatus = status;
+    const finalStatus = status;
+    let sentForReview = true;
     try {
       await call('PUT', `${app}/edits/${edit}/tracks/${encodeURIComponent(track)}`, { body: { track, releases: [release(status)] } });
-      await call('POST', `${app}/edits/${edit}:commit`);
+      try {
+        await call('POST', `${app}/edits/${edit}:commit`);
+      } catch (err) {
+        // Google refuses to send these changes for review automatically (e.g. other changes of the app are
+        // waiting in Publishing overview). The release is committed to the track; the owner presses
+        // "Send for review" in Play Console.
+        if (!/changesNotSentForReview/i.test(err.message)) throw err;
+        log('Google Play does not send these changes for review automatically: committing with changesNotSentForReview=true.');
+        await call('POST', `${app}/edits/${edit}:commit?changesNotSentForReview=true`);
+        sentForReview = false;
+      }
     } catch (err) {
       const draftOnly = /draft app|only releases with status draft/i.test(err.message);
       if (!draftOnly || status === 'draft') throw err;
@@ -165,8 +176,8 @@ async function upload({ aab, track, name, notesFile, status = 'completed' }) {
       await deleteEdit(edit);
       return upload({ aab, track, name, notesFile, status: 'draft' });
     }
-    log(`edit committed: track ${track}, status ${finalStatus}`);
-    return { packageName: PACKAGE, track, versionCode, status: finalStatus, sha256: bundle.sha256, committed: true };
+    log(`edit committed: track ${track}, status ${finalStatus}${sentForReview ? '' : ' (NOT sent for review: send it from Play Console -> Publishing overview)'}`);
+    return { packageName: PACKAGE, track, versionCode, status: finalStatus, sha256: bundle.sha256, committed: true, sentForReview };
   } catch (err) {
     await deleteEdit(edit);
     throw err;
@@ -194,10 +205,14 @@ async function verify({ track, versionCode }) {
 }
 
 async function products() {
-  const out = { packageName: PACKAGE, inappproducts: [], subscriptions: [], errors: [] };
+  const out = { packageName: PACKAGE, oneTimeProducts: [], subscriptions: [], errors: [] };
   try {
-    const r = await call('GET', `${app}/inappproducts`);
-    out.inappproducts = (r.inappproduct || []).map((p) => ({ sku: p.sku, status: p.status, purchaseType: p.purchaseType }));
+    // monetization.onetimeproducts (the legacy inappproducts API answers "Please migrate to the new publishing API")
+    const r = await call('GET', `${app}/onetimeproducts?pageSize=1000`);
+    out.oneTimeProducts = (r.oneTimeProducts || []).map((p) => ({
+      productId: p.productId,
+      purchaseOptions: (p.purchaseOptions || []).map((o) => ({ purchaseOptionId: o.purchaseOptionId, state: o.state })),
+    }));
   } catch (e) { out.errors.push(e.message); }
   try {
     const r = await call('GET', `${app}/subscriptions`);

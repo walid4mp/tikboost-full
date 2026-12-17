@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'play.mjs');
 
-function fakePlay({ draftOnly = false } = {}) {
+function fakePlay({ draftOnly = false, manualReview = false } = {}) {
   const state = { tracks: [{ track: 'internal', releases: [{ status: draftOnly ? 'draft' : 'completed', versionCodes: ['15'] }] }, { track: 'alpha', releases: [] }], edits: {}, commits: 0 };
   let n = 0;
   const server = http.createServer((req, res) => {
@@ -30,6 +30,7 @@ function fakePlay({ draftOnly = false } = {}) {
       if (!edit) return send(404, { error: { message: 'edit gone' } });
       if (req.method === 'DELETE') { delete state.edits[editId]; return send(204, {}); }
       if (u.pathname.endsWith(':commit')) {
+        if (manualReview && u.searchParams.get('changesNotSentForReview') !== 'true') return send(400, { error: { message: 'Changes cannot be sent for review automatically. Please set the query parameter changesNotSentForReview to true.' } });
         if (draftOnly && edit.tracks.some((t) => (t.releases || []).some((r) => r.status !== 'draft'))) return send(400, { error: { message: 'Only releases with status draft may be created on draft app.' } });
         state.tracks = edit.tracks; state.commits += 1; delete state.edits[editId]; return send(200, { id: editId });
       }
@@ -95,4 +96,13 @@ test('production is refused', () => withServer({}, async (root) => {
   const up = await run(root, ['upload', '--aab', aab, '--track', 'production']);
   assert.notEqual(up.code, 0);
   assert.match(up.stderr, /never publishes to production/);
+}));
+
+test('when Google refuses automatic review the release is committed without sending it for review', () => withServer({ manualReview: true }, async (root, state) => {
+  const up = await run(root, ['upload', '--aab', aab, '--track', 'alpha']);
+  assert.equal(up.code, 0, up.stderr);
+  assert.equal(up.out.sentForReview, false);
+  assert.equal(state.commits, 1);
+  const v = await run(root, ['verify', '--track', 'alpha', '--version-code', '17']);
+  assert.equal(v.out.found, true);
 }));
