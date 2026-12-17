@@ -26,6 +26,7 @@
  *   catalog-verify --file F          read-only: every catalog product exists, is ACTIVE, has the catalog US price,
  *                                    base plan, billing period and offer; lists Play products not in the catalog.
  *                                    Exit 3 on any mismatch.
+ *   listing                          read-only: store listing texts (every language) and app details
  *   perms                            read-only: what the service account may do (testing tracks, products,
  *                                    purchase verification, refunds). Exit 4 if something is denied.
  */
@@ -407,6 +408,20 @@ async function catalogApply({ file, dryRun }) {
 
 /* ------------------------------------------------------------------ checks (read-only) */
 
+/** Store listing texts and app details as Google Play holds them (read-only edit, deleted afterwards). */
+async function listing() {
+  const id = await newEdit();
+  try {
+    const details = await call('GET', `${app}/edits/${id}/details`);
+    const listings = (await call('GET', `${app}/edits/${id}/listings`)).listings || [];
+    return {
+      packageName: PACKAGE,
+      details: { defaultLanguage: details.defaultLanguage, hasContactEmail: Boolean(details.contactEmail), contactWebsite: details.contactWebsite || null, hasContactPhone: Boolean(details.contactPhone) },
+      listings: listings.map((l) => ({ language: l.language, title: l.title, shortDescription: l.shortDescription, fullDescription: l.fullDescription, video: l.video || null })),
+    };
+  } finally { await deleteEdit(id); }
+}
+
 const usdOf = (price) => (price && price.currencyCode === 'USD' ? `${Number(price.units || 0)}.${String(Math.round(Number(price.nanos || 0) / 1e7)).padStart(2, '0')}` : null);
 const sameUsd = (a, b) => a !== null && Number(a).toFixed(2) === Number(b).toFixed(2);
 
@@ -518,6 +533,7 @@ async function main() {
     if (!result.ok) process.exit(3);
     return;
   }
+  else if (cmd === 'listing') result = await listing();
   else if (cmd === 'perms') {
     result = await perms();
     console.log(JSON.stringify(result, null, 2));
